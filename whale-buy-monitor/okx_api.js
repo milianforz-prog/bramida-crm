@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 
 const OKX_HOST = (process.env.OKX_API_HOST || "www.okx.com").replace(/^https?:\/\//, "");
 const SIMULATED = /^(1|true|yes)$/i.test(String(process.env.OKX_SIMULATED_TRADING || ""));
+const REQ_TIMEOUT_MS = 8000;
 
 export function hasOkxCreds() {
   return Boolean(
@@ -10,6 +11,17 @@ export function hasOkxCreds() {
       process.env.OKX_SECRET_KEY &&
       process.env.OKX_PASSPHRASE
   );
+}
+
+export function okxEnvFlags() {
+  return {
+    hasApiKey: Boolean(process.env.OKX_API_KEY),
+    hasSecretKey: Boolean(process.env.OKX_SECRET_KEY),
+    hasPassphrase: Boolean(process.env.OKX_PASSPHRASE),
+    hasNtfy: Boolean(process.env.NTFY_TOPIC),
+    simulated: SIMULATED,
+    host: OKX_HOST,
+  };
 }
 
 function request(method, requestPath, bodyObj = null) {
@@ -38,7 +50,7 @@ function request(method, requestPath, bodyObj = null) {
       "OK-ACCESS-TIMESTAMP": timestamp,
       "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
       Accept: "application/json",
-      "User-Agent": "WhaleBuyMonitor/1.5",
+      "User-Agent": "WhaleBuyMonitor/1.6",
     };
     if (SIMULATED) headers["x-simulated-trading"] = "1";
     if (body) {
@@ -87,7 +99,7 @@ function request(method, requestPath, bodyObj = null) {
         path: requestPath,
       });
     });
-    req.setTimeout(12000, () => {
+    req.setTimeout(REQ_TIMEOUT_MS, () => {
       req.destroy();
       resolve({
         code: "1",
@@ -108,11 +120,11 @@ function explainOkx(code, msg) {
     50111: "Неверный API Key",
     50113: "Неверная подпись (Secret Key)",
     50114: "Неверный Passphrase",
-    50110: "IP не в whitelist ключа",
+    50110: "IP сервера приложения не в whitelist ключа OKX — уберите IP-ограничение или добавьте egress",
     50119: "API key не существует / удалён",
     50105: "Проблема с timestamp",
     50104: "Timestamp устарел",
-    51010: "Нет права на этот эндпоинт (нужен Read)",
+    51010: "Нет права Read на этот эндпоинт",
   };
   const hint = hints[c];
   if (hint) return `${hint}${msg ? ` · ${msg}` : ""} (${c})`;
@@ -154,68 +166,56 @@ export async function getPendingOrders() {
   const paths = [
     "/api/v5/trade/orders-pending",
     "/api/v5/trade/orders-pending?instType=SWAP",
-    "/api/v5/trade/orders-pending?instType=SPOT",
+    "/api/v5/trade/orders-algo-pending?ordType=conditional",
+    "/api/v5/trade/orders-algo-pending?ordType=oco",
+    "/api/v5/trade/orders-algo-pending?ordType=trigger",
   ];
+  const results = await Promise.all(paths.map((p) => request("GET", p)));
   const lists = [];
   let lastErr = null;
-  for (const p of paths) {
-    const res = await request("GET", p);
+  for (const res of results) {
     if (String(res.code) === "0" && Array.isArray(res.data)) {
-      lists.push(...res.data);
+      const mapped = res.data.map((o) =>
+        String(res.path || "").includes("algo")
+          ? {
+              ...o,
+              side: o.side || o.posSide || "",
+              state: o.state || "algo",
+              _algo: true,
+              ordType: o.ordType || "algo",
+            }
+          : o
+      );
+      lists.push(...mapped);
     } else if (String(res.code) !== "0") {
       lastErr = res;
     }
   }
-
-  const algoTypes = ["conditional", "oco", "trigger", "move_order_stop", "chase"];
-  for (const ordType of algoTypes) {
-    const algo = await request(
-      "GET",
-      `/api/v5/trade/orders-algo-pending?ordType=${encodeURIComponent(ordType)}`
-    );
-    if (String(algo.code) === "0" && Array.isArray(algo.data) && algo.data.length) {
-      lists.push(
-        ...algo.data.map((o) => ({
-          ...o,
-          side: o.side || o.posSide || "",
-          state: o.state || "algo",
-          _algo: true,
-          ordType: o.ordType || ordType,
-        }))
-      );
-    }
-  }
-
   const merged = dedupeBy(lists, (o) => String(o.ordId || o.algoId || JSON.stringify(o)));
   if (!merged.length && lastErr) return lastErr;
-  return {
-    code: "0",
-    msg: "",
-    sample: false,
-    data: merged,
-    count: merged.length,
-  };
+  return { code: "0", msg: "", sample: false, data: merged, count: merged.length };
 }
 
 export async function getRecentFills() {
   const paths = [
     "/api/v5/trade/fills?limit=50",
-    "/api/v5/trade/fills?instType=SWAP&limit=50",
-    "/api/v5/trade/fills?instType=SPOT&limit=50",
+    "/api/v5/trade/fills?instType=SWAP&limit=40",
     "/api/v5/trade/fills-history?instType=SWAP&limit=30",
-    "/api/v5/trade/fills-history?instType=SPOT&limit=30",
   ];
+  const results = await Promise.all(paths.map((p) => request("GET", p)));
   const lists = [];
   let lastErr = null;
-  for (const p of paths) {
-    const res = await request("GET", p);
+  for (const res of results) {
     if (String(res.code) === "0" && Array.isArray(res.data)) {
       lists.push(...res.data);
     } else if (String(res.code) !== "0") {
       lastErr = res;
     }
   }
-  const merged = dedupeBy(lists, (f) => String(f.tradeId || f.fillId || `${f.instId}:${f.ts}:${f.fillPx}:${f.fillSz}`));
+  const merged = dedupeBy(
+    lists,
+    (f) => String(f.tradeId || f.fillId || `${f.instId}:${f.ts}:${f.fillPx}:${f.fillSz}`)
+  );
   merged.sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
   if (!merged.length && lastErr) return lastErr;
   return {
@@ -228,12 +228,14 @@ export async function getRecentFills() {
 }
 
 export async function getAccountBundle() {
+  const env = okxEnvFlags();
   if (!hasOkxCreds()) {
     return {
       code: "0",
       sample: true,
       connected: false,
       msg: "OKX secrets missing",
+      env,
       positions: [],
       orders: [],
       fills: [],
@@ -248,6 +250,7 @@ export async function getAccountBundle() {
       sample: false,
       simulated: SIMULATED,
       msg: explainOkx(auth.code, auth.msg),
+      env,
       positionsCode: auth.code,
       positionsMsg: auth.msg || "",
       ordersCode: auth.code,
@@ -276,6 +279,7 @@ export async function getAccountBundle() {
     sample: false,
     simulated: SIMULATED,
     msg: errParts.join(" · "),
+    env,
     positionsCode: positions.code,
     positionsMsg: positions.msg || "",
     ordersCode: orders.code,

@@ -453,15 +453,26 @@
 
   async function refreshAccount() {
     try {
-      const res = await fetch("/api/okx/account");
+      if (els.accountHint) els.accountHint.textContent = "Загрузка сделок…";
+      const res = await fetch("/api/okx/account", { cache: "no-store" });
       if (res.status === 401) {
         if (els.accountMode) els.accountMode.textContent = "нужен вход";
         if (els.accountHint) els.accountHint.textContent = "Обновите страницу и войдите в Cursor.";
         return;
       }
+      const ct = String(res.headers.get("content-type") || "");
+      if (!ct.includes("application/json")) {
+        if (els.accountMode) els.accountMode.textContent = `http ${res.status}`;
+        if (els.accountHint) {
+          els.accountHint.textContent =
+            "API сделок недоступен (ответ не JSON). Сделайте hard refresh или подтвердите новый publish.";
+        }
+        return;
+      }
       const acc = await res.json().catch(() => null);
       if (!acc) {
         if (els.accountMode) els.accountMode.textContent = "error";
+        if (els.accountHint) els.accountHint.textContent = "Пустой ответ /api/okx/account.";
         return;
       }
 
@@ -474,8 +485,10 @@
           : "sample";
       }
       if (els.accountHint) {
+        const env = acc.env || {};
+        const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
         if (!live) {
-          els.accountHint.textContent = "Ключи OKX не видит сервер — проверьте Secrets и republish.";
+          els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}). Проверьте Secrets → republish.`;
         } else if (acc.msg) {
           els.accountHint.textContent = `OKX: ${acc.msg}`;
         } else {
@@ -484,7 +497,7 @@
           const nFill = (acc.fills || []).length;
           els.accountHint.textContent =
             nPos + nOrd + nFill === 0
-              ? "Ключи ок, но открытых позиций/ордеров и недавних fills нет."
+              ? `Ключи ок (${secretBits}), но открытых позиций/ордеров и недавних fills нет.`
               : `Позиции: ${nPos} · Ордера: ${nOrd} · Сделки: ${nFill}`;
         }
       }

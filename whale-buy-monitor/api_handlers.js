@@ -1,0 +1,174 @@
+/**
+ * Shared HTTP handlers for local Node server and published web routes.
+ */
+import https from "node:https";
+import { getIdentity } from "./cursor/identity.js";
+import {
+  startWatchEngine,
+  getWatchSettings,
+  updateWatchSettings,
+  getRecentEvents,
+  sendTestPush,
+} from "./watch_engine.js";
+import { hasOkxCreds, getAccountBundle, getPositions, getPendingOrders, okxEnvFlags } from "./okx_api.js";
+
+let watchStarted = false;
+export function ensureWatchStarted() {
+  if (!watchStarted) {
+    startWatchEngine();
+    watchStarted = true;
+  }
+}
+
+function json(status, obj) {
+  return Response.json(obj, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+async function requireViewer(request) {
+  const identity = await getIdentity(request);
+  if (!identity.verified) {
+    return {
+      ok: false,
+      response: json(401, {
+        code: "401",
+        msg: "unauthorized",
+        reason: identity.reason || "missing_identity",
+      }),
+    };
+  }
+  return { ok: true, identity };
+}
+
+function proxyPublicTrades(instId, limit) {
+  return new Promise((resolve, reject) => {
+    const q = `/api/v5/market/trades?instId=${encodeURIComponent(instId)}&limit=${encodeURIComponent(limit)}`;
+    const req = https.request(
+      {
+        hostname: "www.okx.com",
+        path: q,
+        method: "GET",
+        headers: {
+          "User-Agent": "WhaleBuyMonitor/1.6",
+          Accept: "application/json",
+        },
+      },
+      (res) => {
+        let raw = "";
+        res.on("data", (c) => (raw += c));
+        res.on("end", () => resolve(raw));
+      }
+    );
+    req.on("error", reject);
+    req.setTimeout(10000, () => {
+      req.destroy();
+      reject(new Error("okx_timeout"));
+    });
+    req.end();
+  });
+}
+
+export async function handleOkxStatus(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  return json(200, {
+    code: "0",
+    connected: hasOkxCreds(),
+    mode: hasOkxCreds() ? "live" : "sample",
+    watch: getWatchSettings(),
+    env: okxEnvFlags(),
+  });
+}
+
+export async function handleOkxAccount(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  const bundle = await getAccountBundle();
+  return json(200, bundle);
+}
+
+export async function handleOkxPositions(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  return json(200, await getPositions());
+}
+
+export async function handleOkxOrders(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  return json(200, await getPendingOrders());
+}
+
+export async function handleOkxTrades(request) {
+  ensureWatchStarted();
+  const u = new URL(request.url);
+  const instId = (u.searchParams.get("instId") || "MMT-USDT").toUpperCase();
+  const limit = u.searchParams.get("limit") || "100";
+  const raw = await proxyPublicTrades(instId, limit);
+  return new Response(raw, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export async function handleWatchSettingsGet(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  return json(200, { code: "0", data: getWatchSettings() });
+}
+
+export async function handleWatchSettingsPost(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (_) {
+    body = {};
+  }
+  return json(200, { code: "0", data: updateWatchSettings(body || {}) });
+}
+
+export async function handleWatchEvents(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  return json(200, { code: "0", data: getRecentEvents() });
+}
+
+export async function handleWatchTestPush(request) {
+  ensureWatchStarted();
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate.response;
+  const result = await sendTestPush();
+  return json(200, { code: "0", data: result });
+}
+
+/** Dispatch for local Node adapter and catch-all web entry. */
+export async function dispatchApi(request) {
+  const u = new URL(request.url);
+  const method = (request.method || "GET").toUpperCase();
+  const p = u.pathname;
+
+  if (p === "/api/okx/status" && method === "GET") return handleOkxStatus(request);
+  if (p === "/api/okx/account" && method === "GET") return handleOkxAccount(request);
+  if (p === "/api/okx/positions" && method === "GET") return handleOkxPositions(request);
+  if (p === "/api/okx/orders" && method === "GET") return handleOkxOrders(request);
+  if (p === "/api/okx/trades" && method === "GET") return handleOkxTrades(request);
+  if (p === "/api/watch/settings" && method === "GET") return handleWatchSettingsGet(request);
+  if (p === "/api/watch/settings" && method === "POST") return handleWatchSettingsPost(request);
+  if (p === "/api/watch/events" && method === "GET") return handleWatchEvents(request);
+  if (p === "/api/watch/test-push" && method === "POST") return handleWatchTestPush(request);
+  return json(404, { code: "1", msg: "not_found", path: p });
+}

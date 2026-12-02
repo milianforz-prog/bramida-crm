@@ -1,5 +1,5 @@
 /* PWA service worker: network-first for app shell, keep push handlers. */
-const CACHE = "wbm-v3";
+const CACHE = "wbm-v4";
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
