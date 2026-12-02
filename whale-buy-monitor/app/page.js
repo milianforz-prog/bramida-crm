@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import Script from "next/script";
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { getIdentity } from "../cursor/identity.js";
 import { isAppOwner } from "../owner_gate.js";
 import { getAccountBundle } from "../okx_api.js";
@@ -20,6 +21,8 @@ function readIndexBody() {
 
 async function loadBootAccount() {
   try {
+    // Force request-time evaluation so runtime secrets are visible.
+    await connection();
     ensureWatchStarted();
     const h = await headers();
     const headerObj = Object.fromEntries(h.entries());
@@ -65,7 +68,6 @@ async function loadBootAccount() {
 export default async function Page() {
   const bodyHtml = readIndexBody();
   const bootAccount = await loadBootAccount();
-  // Prevent </script> breakouts in JSON payload.
   const bootJson = JSON.stringify(bootAccount).replace(/</g, "\\u003c");
 
   return (
@@ -76,7 +78,7 @@ export default async function Page() {
         dangerouslySetInnerHTML={{ __html: bootJson }}
       />
       <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
-      <Script src="/app.js?v=1.9" strategy="afterInteractive" />
+      <Script src="/app.js?v=1.10" strategy="afterInteractive" />
     </>
   );
 }

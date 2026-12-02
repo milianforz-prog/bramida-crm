@@ -30,7 +30,7 @@ export default function RootLayout({ children }) {
           href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap"
           rel="stylesheet"
         />
-        <link rel="stylesheet" href="/styles.css?v=1.9" />
+        <link rel="stylesheet" href="/styles.css?v=1.10" />
       </head>
       <body style={{ margin: 0 }}>{children}</body>
     </html>

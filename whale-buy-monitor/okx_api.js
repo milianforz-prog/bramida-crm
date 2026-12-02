@@ -1,28 +1,18 @@
 import https from "node:https";
 import crypto from "node:crypto";
+import {
+  hasOkxCreds,
+  okxEnvFlags,
+  getOkxApiKey,
+  getOkxSecretKey,
+  getOkxPassphrase,
+  getOkxApiHost,
+  isOkxSimulated,
+} from "./secrets.js";
 
-const OKX_HOST = (process.env.OKX_API_HOST || "www.okx.com").replace(/^https?:\/\//, "");
-const SIMULATED = /^(1|true|yes)$/i.test(String(process.env.OKX_SIMULATED_TRADING || ""));
+export { hasOkxCreds, okxEnvFlags };
+
 const REQ_TIMEOUT_MS = 8000;
-
-export function hasOkxCreds() {
-  return Boolean(
-    process.env.OKX_API_KEY &&
-      process.env.OKX_SECRET_KEY &&
-      process.env.OKX_PASSPHRASE
-  );
-}
-
-export function okxEnvFlags() {
-  return {
-    hasApiKey: Boolean(process.env.OKX_API_KEY),
-    hasSecretKey: Boolean(process.env.OKX_SECRET_KEY),
-    hasPassphrase: Boolean(process.env.OKX_PASSPHRASE),
-    hasNtfy: Boolean(process.env.NTFY_TOPIC),
-    simulated: SIMULATED,
-    host: OKX_HOST,
-  };
-}
 
 function request(method, requestPath, bodyObj = null) {
   return new Promise((resolve) => {
@@ -39,20 +29,17 @@ function request(method, requestPath, bodyObj = null) {
     const body = bodyObj ? JSON.stringify(bodyObj) : "";
     const timestamp = new Date().toISOString();
     const prehash = `${timestamp}${method}${requestPath}${body}`;
-    const sign = crypto
-      .createHmac("sha256", process.env.OKX_SECRET_KEY)
-      .update(prehash)
-      .digest("base64");
+    const sign = crypto.createHmac("sha256", getOkxSecretKey()).update(prehash).digest("base64");
 
     const headers = {
-      "OK-ACCESS-KEY": process.env.OKX_API_KEY,
+      "OK-ACCESS-KEY": getOkxApiKey(),
       "OK-ACCESS-SIGN": sign,
       "OK-ACCESS-TIMESTAMP": timestamp,
-      "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
+      "OK-ACCESS-PASSPHRASE": getOkxPassphrase(),
       Accept: "application/json",
-      "User-Agent": "WhaleBuyMonitor/1.6",
+      "User-Agent": "WhaleBuyMonitor/1.10",
     };
-    if (SIMULATED) headers["x-simulated-trading"] = "1";
+    if (isOkxSimulated()) headers["x-simulated-trading"] = "1";
     if (body) {
       headers["Content-Type"] = "application/json";
       headers["Content-Length"] = Buffer.byteLength(body);
@@ -60,7 +47,7 @@ function request(method, requestPath, bodyObj = null) {
 
     const req = https.request(
       {
-        hostname: OKX_HOST,
+        hostname: getOkxApiHost(),
         path: requestPath,
         method,
         headers,
@@ -120,7 +107,7 @@ function explainOkx(code, msg) {
     50111: "Неверный API Key",
     50113: "Неверная подпись (Secret Key)",
     50114: "Неверный Passphrase",
-    50110: "IP сервера приложения не в whitelist ключа OKX — уберите IP-ограничение или добавьте egress",
+    50110: "IP сервера приложения не в whitelist ключа OKX — уберите IP-ограничение",
     50119: "API key не существует / удалён",
     50105: "Проблема с timestamp",
     50104: "Timestamp устарел",
@@ -248,7 +235,7 @@ export async function getAccountBundle() {
       code: "1",
       connected: true,
       sample: false,
-      simulated: SIMULATED,
+      simulated: isOkxSimulated(),
       msg: explainOkx(auth.code, auth.msg),
       env,
       positionsCode: auth.code,
@@ -277,7 +264,7 @@ export async function getAccountBundle() {
     code: errParts.length ? "1" : "0",
     connected: true,
     sample: false,
-    simulated: SIMULATED,
+    simulated: isOkxSimulated(),
     msg: errParts.join(" · "),
     env,
     positionsCode: positions.code,

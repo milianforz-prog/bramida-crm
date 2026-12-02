@@ -52,19 +52,15 @@ export function isAppOwner(identity) {
     return true;
   }
 
-  // Private single-owner apps: if no owner is configured yet, the first verified
-  // person may claim once — only when app visibility is private (not team).
-  const canAutoClaim =
-    !ownerSub &&
-    identity.kind === "person" &&
-    identity.appVisibility === "private";
-
+  // Prefer APP_OWNER_SUB. Auto-claim only for private apps, and only once.
   if (identity.kind === "person") {
-    if (canAutoClaim) {
-      claimOwner(identity.sub);
-      return true;
+    if (!ownerSub) {
+      if (identity.appVisibility === "private") {
+        claimOwner(identity.sub);
+        return true;
+      }
+      return false;
     }
-    if (!ownerSub) return false;
     return identity.sub === ownerSub;
   }
 

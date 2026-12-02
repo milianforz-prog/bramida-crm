@@ -500,7 +500,11 @@
       const env = acc.env || {};
       const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
       if (!live) {
-        els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}). Проверьте Secrets → republish.`;
+        const names = Array.isArray(env.envNames) && env.envNames.length
+          ? ` env:[${env.envNames.join(",")}]`
+          : " env:[]";
+        const appId = env.hasCursorAppId ? " appId:✓" : " appId:✗";
+        els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}).${appId}${names}. Откройте Secrets приложения и нажмите Add/Widen, затем hard refresh.`;
       } else if (acc.msg) {
         els.accountHint.textContent = `OKX: ${acc.msg}`;
       } else {

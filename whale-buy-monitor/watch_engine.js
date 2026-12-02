@@ -4,6 +4,7 @@
  */
 import https from "node:https";
 import { hasOkxCreds, getPositions } from "./okx_api.js";
+import { getNtfyTopic } from "./secrets.js";
 
 const DEFAULT_SYMBOLS = ["PIEVERSE-USDT-SWAP", "MMT-USDT", "BTC-USDT"];
 
@@ -21,7 +22,7 @@ let settings = {
   whaleUsd: 200,
   clusterSec: 60,
   clusterUsd: 800,
-  ntfyTopic: (process.env.NTFY_TOPIC || "").trim(),
+  ntfyTopic: "",
   ntfyServer: (process.env.NTFY_SERVER || "https://ntfy.sh").replace(/\/$/, ""),
   positionPollSec: 20,
 };
@@ -82,7 +83,7 @@ function httpsJson(url, headers = {}, method = "GET", body = null) {
 }
 
 function activeNtfyTopic() {
-  const fromEnv = String(process.env.NTFY_TOPIC || "").trim();
+  const fromEnv = getNtfyTopic();
   if (fromEnv) return fromEnv;
   return String(settings.ntfyTopic || "").trim();
 }
@@ -299,7 +300,7 @@ export function updateWatchSettings(patch = {}) {
   if (patch.clusterUsd != null) settings.clusterUsd = Math.max(50, Number(patch.clusterUsd) || settings.clusterUsd);
   if (typeof patch.ntfyTopic === "string") {
     // Allow UI to set topic only if env secret is empty (env wins).
-    if (!(process.env.NTFY_TOPIC || "").trim()) {
+    if (!getNtfyTopic()) {
       settings.ntfyTopic = patch.ntfyTopic.trim();
     }
   }
@@ -310,8 +311,9 @@ export function startWatchEngine() {
   if (started) return;
   started = true;
   // Seed env topic
-  if ((process.env.NTFY_TOPIC || "").trim()) {
-    settings.ntfyTopic = process.env.NTFY_TOPIC.trim();
+  const topic = getNtfyTopic();
+  if (topic) {
+    settings.ntfyTopic = topic;
   }
   tickTrades();
   pollPositions().catch(() => {});

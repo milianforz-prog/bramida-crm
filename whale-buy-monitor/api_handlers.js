@@ -139,7 +139,7 @@ export async function handleOkxTrades(request) {
 
 export async function handleWatchSettingsGet(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   return json(200, { code: "0", data: getWatchSettings() });
 }
@@ -159,7 +159,7 @@ export async function handleWatchSettingsPost(request) {
 
 export async function handleWatchEvents(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   return json(200, { code: "0", data: getRecentEvents() });
 }
