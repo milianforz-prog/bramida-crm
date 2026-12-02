@@ -224,6 +224,66 @@ button.ghost {
   max-height: 220px;
 }
 
+.row {
+  display: flex;
+  gap: 0.4rem;
+}
+.row input { flex: 1; }
+label.grow { grid-column: span 2; }
+.controls .ghost { min-width: 2.4rem; }
+
+.watchlist-wrap {
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--bg1);
+  padding: 0.55rem 0.75rem 0.75rem;
+}
+.panel-head.tight {
+  border-bottom: 0;
+  padding: 0.35rem 0 0.55rem;
+}
+.watchlist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid var(--line);
+  background: var(--bg0);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  padding: 0.35rem 0.55rem;
+  cursor: pointer;
+}
+.chip .x { color: var(--muted); }
+
+.push-box { margin-bottom: 0.35rem; }
+.hint {
+  margin: 0 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.bar.sell i {
+  background: linear-gradient(90deg, var(--sell), var(--warn));
+}
+.feed li.cluster-sell {
+  background: color-mix(in srgb, var(--sell) 10%, transparent);
+}
+
+.metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  label.grow { grid-column: span 2; }
+}
+
 .panels {
   display: grid;
   grid-template-columns: 1fr 1fr;

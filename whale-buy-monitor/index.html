@@ -2,8 +2,14 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Whale Buy Monitor — OKX</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0c1210" />
+  <title>Whale Monitor — OKX</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
@@ -14,8 +20,8 @@
   <div class="app">
     <header class="top">
       <div>
-        <p class="eyebrow">OKX · spot tape</p>
-        <h1>Whale Buy Monitor</h1>
+        <p class="eyebrow">OKX · multi watch · push</p>
+        <h1>Whale Monitor</h1>
       </div>
       <div class="status" id="connStatus" data-state="offline">
         <span class="dot"></span>
@@ -24,9 +30,12 @@
     </header>
 
     <section class="controls">
-      <label>
-        Пара
-        <input id="symbol" type="text" value="MMT-USDT" spellcheck="false" />
+      <label class="grow">
+        Добавить пару
+        <div class="row">
+          <input id="symbolInput" type="text" value="PIEVERSE-USDT-SWAP" spellcheck="false" placeholder="BTC-USDT или PIEVERSE-USDT-SWAP" />
+          <button id="addSymbolBtn" type="button" class="ghost">+</button>
+        </div>
       </label>
       <label>
         Кит от, USDT
@@ -44,13 +53,38 @@
         <input id="soundOn" type="checkbox" checked />
         Звук
       </label>
+      <label class="check">
+        <input id="notifyOn" type="checkbox" checked />
+        Пуш
+      </label>
       <button id="startBtn" type="button">Старт</button>
       <button id="stopBtn" type="button" class="ghost" disabled>Стоп</button>
     </section>
 
+    <section class="watchlist-wrap">
+      <div class="panel-head tight">
+        <h2>Watchlist</h2>
+        <span id="watchCount">0</span>
+      </div>
+      <div id="watchlist" class="watchlist"></div>
+    </section>
+
+    <section class="controls push-box">
+      <label class="grow">
+        ntfy topic (iPhone)
+        <input id="ntfyTopic" type="text" placeholder="например: alex-okx-alerts" spellcheck="false" />
+      </label>
+      <button id="saveWatchBtn" type="button" class="ghost">Сохранить</button>
+      <button id="testPushBtn" type="button" class="ghost">Тест пуш</button>
+      <button id="enableNotifBtn" type="button" class="ghost">Разрешить iOS</button>
+    </section>
+    <p class="hint" id="pushHint">
+      Для пуша на iPhone: App Store → ntfy → Subscribe to topic. На Safari: «На экран Домой», затем разрешите уведомления.
+    </p>
+
     <section class="metrics">
       <article>
-        <p class="m-label">Цена</p>
+        <p class="m-label">Активная цена</p>
         <p class="m-value" id="lastPrice">—</p>
       </article>
       <article>
@@ -65,21 +99,26 @@
         <p class="m-label">Net flow 5м</p>
         <p class="m-value" id="net5m">$0</p>
       </article>
-      <article class="wide">
-        <p class="m-label">Кластер покупок сейчас</p>
-        <p class="m-value" id="clusterNow">$0</p>
-        <div class="bar"><i id="clusterBar"></i></div>
+      <article>
+        <p class="m-label">Buy cluster</p>
+        <p class="m-value buy" id="clusterBuy">$0</p>
+        <div class="bar"><i id="clusterBuyBar"></i></div>
+      </article>
+      <article>
+        <p class="m-label">Sell cluster</p>
+        <p class="m-value sell" id="clusterSell">$0</p>
+        <div class="bar sell"><i id="clusterSellBar"></i></div>
       </article>
     </section>
 
     <section class="alert-banner" id="alertBanner" hidden>
-      <strong id="alertTitle">Киты скупают</strong>
+      <strong id="alertTitle">Киты</strong>
       <span id="alertDetail"></span>
     </section>
 
     <section class="panel account-panel">
       <div class="panel-head">
-        <h2>OKX аккаунт (read-only)</h2>
+        <h2>Мои сделки OKX (read-only)</h2>
         <span id="accountMode">sample</span>
       </div>
       <ul id="positionsList" class="feed"></ul>
@@ -89,7 +128,7 @@
     <section class="panels">
       <div class="panel">
         <div class="panel-head">
-          <h2>Сигналы скупки</h2>
+          <h2>Алерты (киты + сделки)</h2>
           <span id="alertCount">0</span>
         </div>
         <ul id="alertsList" class="feed"></ul>
@@ -104,8 +143,8 @@
     </section>
 
     <footer>
-      Публичный OKX WebSocket + read-only API позиций · без автоторговли · не совет к сделке.
-      Кит = taker-сделка ≥ порога. Кластер = сумма whale buy за окно ≥ порога.
+      Мульти-пары · киты buy/sell · мониторинг позиций · пуш через ntfy / Notification API.
+      Без автоторговли. Не финансовый совет.
     </footer>
   </div>
   <script src="./app.js"></script>

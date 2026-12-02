@@ -1,15 +1,18 @@
 (() => {
   const WS_URL = "wss://ws.okx.com:443/ws/v5/public";
-  // Prefer local proxy (server.py) to avoid browser CORS; fall back to OKX direct.
   const REST_TRADES_LOCAL = "/api/okx/trades";
   const REST_TRADES_DIRECT = "https://www.okx.com/api/v5/market/trades";
+  const LS_SYMBOLS = "wbm_symbols_v1";
+  const LS_NTFY = "wbm_ntfy_topic_v1";
 
   const els = {
-    symbol: document.getElementById("symbol"),
+    symbolInput: document.getElementById("symbolInput"),
+    addSymbolBtn: document.getElementById("addSymbolBtn"),
     whaleUsd: document.getElementById("whaleUsd"),
     clusterSec: document.getElementById("clusterSec"),
     clusterUsd: document.getElementById("clusterUsd"),
     soundOn: document.getElementById("soundOn"),
+    notifyOn: document.getElementById("notifyOn"),
     startBtn: document.getElementById("startBtn"),
     stopBtn: document.getElementById("stopBtn"),
     connStatus: document.getElementById("connStatus"),
@@ -18,8 +21,10 @@
     buy5m: document.getElementById("buy5m"),
     sell5m: document.getElementById("sell5m"),
     net5m: document.getElementById("net5m"),
-    clusterNow: document.getElementById("clusterNow"),
-    clusterBar: document.getElementById("clusterBar"),
+    clusterBuy: document.getElementById("clusterBuy"),
+    clusterSell: document.getElementById("clusterSell"),
+    clusterBuyBar: document.getElementById("clusterBuyBar"),
+    clusterSellBar: document.getElementById("clusterSellBar"),
     alertBanner: document.getElementById("alertBanner"),
     alertTitle: document.getElementById("alertTitle"),
     alertDetail: document.getElementById("alertDetail"),
@@ -30,19 +35,46 @@
     accountMode: document.getElementById("accountMode"),
     positionsList: document.getElementById("positionsList"),
     ordersList: document.getElementById("ordersList"),
+    watchlist: document.getElementById("watchlist"),
+    watchCount: document.getElementById("watchCount"),
+    ntfyTopic: document.getElementById("ntfyTopic"),
+    saveWatchBtn: document.getElementById("saveWatchBtn"),
+    testPushBtn: document.getElementById("testPushBtn"),
+    enableNotifBtn: document.getElementById("enableNotifBtn"),
   };
 
   /** @type {WebSocket | null} */
   let ws = null;
   let pingTimer = null;
   let metricsTimer = null;
-  let currentInst = "";
-  let alertCooldownUntil = 0;
+  let eventsTimer = null;
+  /** @type {string[]} */
+  let symbols = loadSymbols();
+  /** @type {Set<string>} */
+  let subscribed = new Set();
+  /** @type {Map<string, number>} */
+  const lastPriceByInst = new Map();
+  /** @type {Map<string, number>} */
+  const alertCooldown = new Map();
 
-  /** @type {Array<{ts:number, side:string, px:number, sz:number, usd:number, tradeId:string}>} */
+  /** @type {Array<{ts:number, side:string, px:number, sz:number, usd:number, tradeId:string, instId:string}>} */
   const whaleTrades = [];
-  /** @type {Array<{ts:number, usd:number, count:number, avgPx:number, instId:string}>} */
-  const alerts = [];
+  let alertCount = 0;
+
+  function loadSymbols() {
+    try {
+      const raw = localStorage.getItem(LS_SYMBOLS);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) return arr.map((s) => String(s).toUpperCase()).slice(0, 12);
+      }
+    } catch (_) {}
+    return ["PIEVERSE-USDT-SWAP", "MMT-USDT", "BTC-USDT"];
+  }
+
+  function saveSymbols() {
+    localStorage.setItem(LS_SYMBOLS, JSON.stringify(symbols));
+  }
 
   function money(n) {
     if (!Number.isFinite(n)) return "$0";
@@ -69,35 +101,89 @@
 
   function settings() {
     return {
-      instId: String(els.symbol.value || "MMT-USDT").trim().toUpperCase(),
-      whaleUsd: Math.max(50, Number(els.whaleUsd.value) || 1000),
+      whaleUsd: Math.max(20, Number(els.whaleUsd.value) || 200),
       clusterSec: Math.max(5, Number(els.clusterSec.value) || 60),
-      clusterUsd: Math.max(100, Number(els.clusterUsd.value) || 3000),
+      clusterUsd: Math.max(50, Number(els.clusterUsd.value) || 800),
       sound: Boolean(els.soundOn.checked),
+      notify: Boolean(els.notifyOn.checked),
     };
   }
 
-  function playBeep() {
+  function renderWatchlist() {
+    els.watchlist.innerHTML = "";
+    els.watchCount.textContent = String(symbols.length);
+    for (const sym of symbols) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.innerHTML = `<span>${sym}</span><span class="x">×</span>`;
+      chip.title = "Убрать";
+      chip.addEventListener("click", () => {
+        symbols = symbols.filter((s) => s !== sym);
+        saveSymbols();
+        renderWatchlist();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ op: "unsubscribe", args: [{ channel: "trades", instId: sym }] }));
+          subscribed.delete(sym);
+        }
+        syncServerSettings();
+      });
+      els.watchlist.appendChild(chip);
+    }
+  }
+
+  function playBeep(kind = "buy") {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const o = ctx.createOscillator();
       const g = ctx.createGain();
       o.type = "triangle";
-      o.frequency.value = 660;
+      o.frequency.value = kind === "sell" ? 420 : 660;
       g.gain.value = 0.04;
       o.connect(g);
       g.connect(ctx.destination);
       o.start();
       setTimeout(() => {
-        o.frequency.value = 880;
+        o.frequency.value = kind === "sell" ? 320 : 880;
       }, 90);
       setTimeout(() => {
         o.stop();
         ctx.close();
       }, 220);
-    } catch (_) {
-      /* ignore */
+    } catch (_) {}
+  }
+
+  async function notifyUser(title, body, kind = "buy") {
+    const cfg = settings();
+    if (cfg.sound) playBeep(kind);
+    if (!cfg.notify) return;
+
+    els.alertBanner.hidden = false;
+    els.alertTitle.textContent = title;
+    els.alertDetail.textContent = body;
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && reg.showNotification) {
+          await reg.showNotification(title, { body, icon: "/icon.svg", badge: "/icon.svg" });
+        } else {
+          new Notification(title, { body, icon: "/icon.svg" });
+        }
+      } catch (_) {
+        try {
+          new Notification(title, { body });
+        } catch (_) {}
+      }
     }
+  }
+
+  function cooldownOk(key, ms) {
+    const now = Date.now();
+    const until = Number(alertCooldown.get(key) || 0);
+    if (now < until) return false;
+    alertCooldown.set(key, now + ms);
+    return true;
   }
 
   function prune(now) {
@@ -109,7 +195,6 @@
     const cfg = settings();
     const now = Date.now();
     prune(now);
-
     let buy = 0;
     let sell = 0;
     for (const t of whaleTrades) {
@@ -123,75 +208,67 @@
     els.net5m.className = `m-value ${net >= 0 ? "buy" : "sell"}`;
 
     const windowFrom = now - cfg.clusterSec * 1000;
-    const clusterBuys = whaleTrades.filter((t) => t.side === "buy" && t.ts >= windowFrom);
-    const clusterUsd = clusterBuys.reduce((s, t) => s + t.usd, 0);
-    els.clusterNow.textContent = money(clusterUsd);
-    els.clusterNow.className = `m-value ${clusterUsd >= cfg.clusterUsd ? "hot" : "buy"}`;
-    const pct = Math.min(100, (clusterUsd / cfg.clusterUsd) * 100);
-    els.clusterBar.style.width = `${pct}%`;
+    const buyCluster = whaleTrades.filter((t) => t.side === "buy" && t.ts >= windowFrom);
+    const sellCluster = whaleTrades.filter((t) => t.side === "sell" && t.ts >= windowFrom);
+    const buyUsd = buyCluster.reduce((s, t) => s + t.usd, 0);
+    const sellUsd = sellCluster.reduce((s, t) => s + t.usd, 0);
+    els.clusterBuy.textContent = money(buyUsd);
+    els.clusterSell.textContent = money(sellUsd);
+    els.clusterBuyBar.style.width = `${Math.min(100, (buyUsd / cfg.clusterUsd) * 100)}%`;
+    els.clusterSellBar.style.width = `${Math.min(100, (sellUsd / cfg.clusterUsd) * 100)}%`;
 
-    if (clusterUsd >= cfg.clusterUsd && now >= alertCooldownUntil) {
-      fireClusterAlert(clusterBuys, clusterUsd, cfg);
+    // Per-symbol cluster alerts (client-side, complements server)
+    for (const sym of symbols) {
+      for (const side of ["buy", "sell"]) {
+        const cluster = whaleTrades.filter((t) => t.instId === sym && t.side === side && t.ts >= windowFrom);
+        const sum = cluster.reduce((s, t) => s + t.usd, 0);
+        if (sum >= cfg.clusterUsd && cooldownOk(`ui:${sym}:${side}`, 20000)) {
+          const title = side === "buy" ? `Киты скупают ${sym}` : `Киты продают ${sym}`;
+          const detail = `${money(sum)} за ${cfg.clusterSec}с · ${cluster.length} сделок`;
+          pushAlertRow(side, title, detail, sum);
+          notifyUser(title, detail, side);
+        }
+      }
     }
   }
 
-  function fireClusterAlert(clusterBuys, clusterUsd, cfg) {
-    const now = Date.now();
-    alertCooldownUntil = now + Math.max(8_000, (cfg.clusterSec * 1000) / 3);
-    const avgPx =
-      clusterBuys.reduce((s, t) => s + t.px * t.usd, 0) /
-      Math.max(1, clusterBuys.reduce((s, t) => s + t.usd, 0));
-    const alert = {
-      ts: now,
-      usd: clusterUsd,
-      count: clusterBuys.length,
-      avgPx,
-      instId: cfg.instId,
-    };
-    alerts.unshift(alert);
-    if (alerts.length > 50) alerts.pop();
-    els.alertCount.textContent = String(alerts.length);
-
-    els.alertBanner.hidden = false;
-    els.alertTitle.textContent = "Киты скупают";
-    els.alertDetail.textContent = `${cfg.instId} · ${money(clusterUsd)} за ${cfg.clusterSec}с · ${clusterBuys.length} сделок · ср. ${avgPx.toPrecision(4)}`;
-
+  function pushAlertRow(side, title, detail, usd) {
+    alertCount += 1;
+    els.alertCount.textContent = String(alertCount);
     const li = document.createElement("li");
-    li.className = "cluster";
+    li.className = side === "buy" ? "cluster" : "cluster-sell";
     li.innerHTML = `
-      <span class="side-buy">BUY</span>
-      <span class="meta">${fmtTime(now)} · ${clusterBuys.length} fills · avg ${avgPx.toPrecision(4)}</span>
-      <span class="usd">${money(clusterUsd)}</span>
+      <span class="${side === "buy" ? "side-buy" : "side-sell"}">${side.toUpperCase()}</span>
+      <span class="meta">${fmtTime(Date.now())} · ${title} · ${detail}</span>
+      <span class="usd">${money(usd)}</span>
     `;
     els.alertsList.prepend(li);
-
-    if (cfg.sound) playBeep();
   }
 
   function pushTradeRow(trade) {
     const li = document.createElement("li");
     li.innerHTML = `
       <span class="${trade.side === "buy" ? "side-buy" : "side-sell"}">${trade.side.toUpperCase()}</span>
-      <span class="meta">${fmtTime(trade.ts)} · ${trade.px} × ${trade.sz}</span>
+      <span class="meta">${fmtTime(trade.ts)} · ${trade.instId} · ${trade.px} × ${trade.sz}</span>
       <span class="usd">${money(trade.usd)}</span>
     `;
     els.tradesList.prepend(li);
-    while (els.tradesList.children.length > 120) {
-      els.tradesList.removeChild(els.tradesList.lastChild);
-    }
+    while (els.tradesList.children.length > 160) els.tradesList.removeChild(els.tradesList.lastChild);
     els.tradeCount.textContent = String(els.tradesList.children.length);
   }
 
-  function ingestTrade(raw) {
+  function ingestTrade(raw, instIdHint) {
     const cfg = settings();
     const px = Number(raw.px);
     const sz = Number(raw.sz);
     const ts = Number(raw.ts);
     const side = String(raw.side || "").toLowerCase();
+    const instId = String(raw.instId || instIdHint || "").toUpperCase();
     if (!Number.isFinite(px) || !Number.isFinite(sz) || !Number.isFinite(ts)) return;
     if (side !== "buy" && side !== "sell") return;
 
-    els.lastPrice.textContent = px.toString();
+    lastPriceByInst.set(instId, px);
+    els.lastPrice.textContent = `${instId} ${px}`;
 
     const usd = px * sz;
     if (usd < cfg.whaleUsd) return;
@@ -202,9 +279,9 @@
       px,
       sz,
       usd,
-      tradeId: String(raw.tradeId || `${ts}-${px}-${sz}`),
+      tradeId: String(raw.tradeId || `${instId}-${ts}-${px}-${sz}`),
+      instId,
     };
-
     if (whaleTrades.some((t) => t.tradeId === trade.tradeId)) return;
     whaleTrades.push(trade);
     whaleTrades.sort((a, b) => a.ts - b.ts);
@@ -224,46 +301,35 @@
       return;
     }
     if (msg.arg?.channel === "trades" && Array.isArray(msg.data)) {
-      for (const t of msg.data) ingestTrade(t);
+      const inst = msg.arg.instId;
+      for (const t of msg.data) ingestTrade(t, inst);
     }
   }
 
   async function seedHistory(instId) {
     const urls = [
-      `${REST_TRADES_LOCAL}?instId=${encodeURIComponent(instId)}&limit=100`,
-      `${REST_TRADES_DIRECT}?instId=${encodeURIComponent(instId)}&limit=100`,
+      `${REST_TRADES_LOCAL}?instId=${encodeURIComponent(instId)}&limit=80`,
+      `${REST_TRADES_DIRECT}?instId=${encodeURIComponent(instId)}&limit=80`,
     ];
     for (const url of urls) {
       try {
         const res = await fetch(url);
         const json = await res.json();
         if (json.code !== "0" || !Array.isArray(json.data)) continue;
-        for (const t of [...json.data].reverse()) ingestTrade(t);
+        for (const t of [...json.data].reverse()) ingestTrade(t, instId);
         return;
-      } catch (_) {
-        /* try next */
-      }
+      } catch (_) {}
     }
   }
 
-  function subscribe(instId) {
+  function subscribeAll() {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(
-      JSON.stringify({
-        op: "subscribe",
-        args: [{ channel: "trades", instId }],
-      })
-    );
-  }
-
-  function unsubscribe(instId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN || !instId) return;
-    ws.send(
-      JSON.stringify({
-        op: "unsubscribe",
-        args: [{ channel: "trades", instId }],
-      })
-    );
+    const args = symbols
+      .filter((s) => !subscribed.has(s))
+      .map((instId) => ({ channel: "trades", instId }));
+    if (!args.length) return;
+    ws.send(JSON.stringify({ op: "subscribe", args }));
+    for (const a of args) subscribed.add(a.instId);
   }
 
   function clearUiLists() {
@@ -273,28 +339,28 @@
     els.alertCount.textContent = "0";
     els.alertBanner.hidden = true;
     whaleTrades.length = 0;
-    alerts.length = 0;
-    alertCooldownUntil = 0;
+    alertCount = 0;
+    alertCooldown.clear();
   }
 
   function start() {
     stop(false);
-    const cfg = settings();
-    currentInst = cfg.instId;
     clearUiLists();
     els.startBtn.disabled = true;
     els.stopBtn.disabled = false;
     setConn("offline", "connecting");
+    subscribed = new Set();
 
     ws = new WebSocket(WS_URL);
     ws.addEventListener("open", () => {
-      setConn("live", "live");
-      subscribe(currentInst);
-      seedHistory(currentInst);
+      setConn("live", `live · ${symbols.length}`);
+      subscribeAll();
+      for (const s of symbols) seedHistory(s);
       pingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) ws.send("ping");
       }, 20_000);
       metricsTimer = setInterval(renderMetrics, 1000);
+      syncServerSettings();
     });
     ws.addEventListener("message", handleMessage);
     ws.addEventListener("close", () => {
@@ -312,18 +378,34 @@
     metricsTimer = null;
     if (ws) {
       try {
-        unsubscribe(currentInst);
         ws.close();
-      } catch (_) {
-        /* ignore */
-      }
+      } catch (_) {}
     }
     ws = null;
+    subscribed = new Set();
     if (resetButtons) {
       els.startBtn.disabled = false;
       els.stopBtn.disabled = true;
       setConn("offline", "offline");
     }
+  }
+
+  async function syncServerSettings() {
+    const cfg = settings();
+    const topic = String(els.ntfyTopic.value || "").trim();
+    try {
+      await fetch("/api/watch/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          symbols,
+          whaleUsd: cfg.whaleUsd,
+          clusterSec: cfg.clusterSec,
+          clusterUsd: cfg.clusterUsd,
+          ntfyTopic: topic,
+        }),
+      });
+    } catch (_) {}
   }
 
   async function refreshAccount() {
@@ -341,7 +423,9 @@
       const pos = await posRes.json().catch(() => null);
       const ord = await ordRes.json().catch(() => null);
       if (els.accountMode) {
-        els.accountMode.textContent = st?.mode || (pos?.sample ? "sample" : "live");
+        const mode = st?.mode || (pos?.sample ? "sample" : "live");
+        const ntfy = st?.watch?.ntfyConfigured ? " · ntfy on" : "";
+        els.accountMode.textContent = mode + ntfy;
       }
       if (els.positionsList && pos) {
         els.positionsList.innerHTML = "";
@@ -389,9 +473,79 @@
     }
   }
 
+  async function refreshServerEvents() {
+    try {
+      const res = await fetch("/api/watch/events");
+      if (!res.ok) return;
+      const json = await res.json();
+      const rows = json.data || [];
+      for (const ev of rows.slice(0, 8).reverse()) {
+        const key = `srv:${ev.kind}:${ev.instId}:${ev.at}`;
+        if (!cooldownOk(key, 3600000)) continue;
+        const side = String(ev.kind || "").includes("sell") ? "sell" : "buy";
+        pushAlertRow(side, ev.title || ev.kind, ev.detail || "", 0);
+      }
+    } catch (_) {}
+  }
+
+  els.addSymbolBtn.addEventListener("click", () => {
+    const sym = String(els.symbolInput.value || "").trim().toUpperCase();
+    if (!sym) return;
+    if (!symbols.includes(sym)) {
+      symbols.push(sym);
+      symbols = symbols.slice(0, 12);
+      saveSymbols();
+      renderWatchlist();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ op: "subscribe", args: [{ channel: "trades", instId: sym }] }));
+        subscribed.add(sym);
+        seedHistory(sym);
+      }
+      syncServerSettings();
+    }
+  });
+
+  els.saveWatchBtn.addEventListener("click", async () => {
+    localStorage.setItem(LS_NTFY, String(els.ntfyTopic.value || "").trim());
+    await syncServerSettings();
+    els.pushHint && (document.getElementById("pushHint").textContent = "Настройки watchlist/ntfy сохранены.");
+  });
+
+  els.testPushBtn.addEventListener("click", async () => {
+    await syncServerSettings();
+    try {
+      const res = await fetch("/api/watch/test-push", { method: "POST" });
+      const json = await res.json();
+      const ok = json?.data?.sent;
+      alert(ok ? "Тестовый пуш отправлен в ntfy" : `Пуш не ушёл: ${json?.data?.reason || "нет topic"}`);
+    } catch (e) {
+      alert("Ошибка теста пуша");
+    }
+  });
+
+  els.enableNotifBtn.addEventListener("click", async () => {
+    if (!("Notification" in window)) {
+      alert("Notification API недоступен в этом браузере");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    alert(perm === "granted" ? "Уведомления разрешены. Добавьте сайт на экран Домой." : `Статус: ${perm}`);
+  });
+
   els.startBtn.addEventListener("click", start);
   els.stopBtn.addEventListener("click", () => stop(true));
   window.addEventListener("beforeunload", () => stop(false));
+
+  // init
+  const savedTopic = localStorage.getItem(LS_NTFY) || "";
+  if (savedTopic) els.ntfyTopic.value = savedTopic;
+  renderWatchlist();
   refreshAccount();
   setInterval(refreshAccount, 30_000);
+  eventsTimer = setInterval(refreshServerEvents, 8_000);
+  syncServerSettings();
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
 })();

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 /**
  * Whale Buy Monitor server.
- * Serves static UI + OKX public trades proxy + authenticated read-only account endpoints.
- * Secrets (never in browser): OKX_API_KEY, OKX_SECRET_KEY, OKX_PASSPHRASE
- * Account routes require Cursor signed-in identity (private/team app gate).
+ * Static UI + OKX proxies + authenticated account APIs + background watch/push.
  */
 import http from "node:http";
 import https from "node:https";
@@ -12,6 +10,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { getIdentity } from "./cursor/identity.js";
+import {
+  startWatchEngine,
+  getWatchSettings,
+  updateWatchSettings,
+  getRecentEvents,
+  sendTestPush,
+} from "./watch_engine.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -69,7 +74,7 @@ function okxPrivateGet(requestPath) {
           "OK-ACCESS-TIMESTAMP": timestamp,
           "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
           "Content-Type": "application/json",
-          "User-Agent": "WhaleBuyMonitor/1.2",
+          "User-Agent": "WhaleBuyMonitor/1.3",
         },
       },
       (res) => {
@@ -102,7 +107,7 @@ function proxyPublicTrades(instId, limit) {
         path: q,
         method: "GET",
         headers: {
-          "User-Agent": "WhaleBuyMonitor/1.2",
+          "User-Agent": "WhaleBuyMonitor/1.3",
           Accept: "application/json",
         },
       },
@@ -126,6 +131,28 @@ function sendJson(res, status, obj) {
   res.end(body);
 }
 
+async function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", (c) => {
+      raw += c;
+      if (raw.length > 200000) {
+        reject(new Error("body too large"));
+        req.destroy();
+      }
+    });
+    req.on("end", () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
 async function requireViewer(req, res) {
   const identity = await getIdentity(req);
   if (!identity.verified) {
@@ -147,6 +174,8 @@ function contentType(filePath) {
       ".js": "application/javascript; charset=utf-8",
       ".css": "text/css; charset=utf-8",
       ".json": "application/json",
+      ".webmanifest": "application/manifest+json",
+      ".svg": "image/svg+xml",
       ".md": "text/markdown; charset=utf-8",
     }[ext] || "application/octet-stream"
   );
@@ -155,25 +184,27 @@ function contentType(filePath) {
 const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url || "/", `http://${HOST}:${PORT}`);
+    const method = (req.method || "GET").toUpperCase();
 
-    if (u.pathname === "/api/okx/status") {
+    if (u.pathname === "/api/okx/status" && method === "GET") {
       if (!(await requireViewer(req, res))) return;
       sendJson(res, 200, {
         code: "0",
         connected: hasCreds(),
         mode: hasCreds() ? "live" : "sample",
+        watch: getWatchSettings(),
       });
       return;
     }
 
-    if (u.pathname === "/api/okx/positions") {
+    if (u.pathname === "/api/okx/positions" && method === "GET") {
       if (!(await requireViewer(req, res))) return;
       const data = await okxPrivateGet("/api/v5/account/positions?instType=SWAP");
       sendJson(res, 200, data);
       return;
     }
 
-    if (u.pathname === "/api/okx/orders") {
+    if (u.pathname === "/api/okx/orders" && method === "GET") {
       if (!(await requireViewer(req, res))) return;
       if (!hasCreds()) {
         sendJson(res, 200, {
@@ -189,7 +220,33 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (u.pathname === "/api/okx/trades") {
+    if (u.pathname === "/api/watch/settings" && method === "GET") {
+      if (!(await requireViewer(req, res))) return;
+      sendJson(res, 200, { code: "0", data: getWatchSettings() });
+      return;
+    }
+
+    if (u.pathname === "/api/watch/settings" && method === "POST") {
+      if (!(await requireViewer(req, res))) return;
+      const body = await readJsonBody(req);
+      sendJson(res, 200, { code: "0", data: updateWatchSettings(body) });
+      return;
+    }
+
+    if (u.pathname === "/api/watch/events" && method === "GET") {
+      if (!(await requireViewer(req, res))) return;
+      sendJson(res, 200, { code: "0", data: getRecentEvents() });
+      return;
+    }
+
+    if (u.pathname === "/api/watch/test-push" && method === "POST") {
+      if (!(await requireViewer(req, res))) return;
+      const result = await sendTestPush();
+      sendJson(res, 200, { code: "0", data: result });
+      return;
+    }
+
+    if (u.pathname === "/api/okx/trades" && method === "GET") {
       const instId = (u.searchParams.get("instId") || "MMT-USDT").toUpperCase();
       const limit = u.searchParams.get("limit") || "100";
       const raw = await proxyPublicTrades(instId, limit);
@@ -220,7 +277,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+startWatchEngine();
+
 server.listen(PORT, HOST, () => {
   console.log(`Whale Buy Monitor → http://${HOST}:${PORT}`);
   console.log(`OKX account mode: ${hasCreds() ? "live" : "sample fallback"}`);
+  console.log(`Watch symbols: ${getWatchSettings().symbols.join(", ")}`);
 });
