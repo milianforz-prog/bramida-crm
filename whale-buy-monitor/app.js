@@ -15,6 +15,9 @@
     notifyOn: document.getElementById("notifyOn"),
     startBtn: document.getElementById("startBtn"),
     stopBtn: document.getElementById("stopBtn"),
+    startBtnMobile: document.getElementById("startBtnMobile"),
+    stopBtnMobile: document.getElementById("stopBtnMobile"),
+    toast: document.getElementById("toast"),
     connStatus: document.getElementById("connStatus"),
     connLabel: document.getElementById("connLabel"),
     lastPrice: document.getElementById("lastPrice"),
@@ -33,15 +36,38 @@
     alertCount: document.getElementById("alertCount"),
     tradeCount: document.getElementById("tradeCount"),
     accountMode: document.getElementById("accountMode"),
+    accountHint: document.getElementById("accountHint"),
+    refreshAccountBtn: document.getElementById("refreshAccountBtn"),
     positionsList: document.getElementById("positionsList"),
     ordersList: document.getElementById("ordersList"),
+    fillsList: document.getElementById("fillsList"),
     watchlist: document.getElementById("watchlist"),
     watchCount: document.getElementById("watchCount"),
     ntfyTopic: document.getElementById("ntfyTopic"),
     saveWatchBtn: document.getElementById("saveWatchBtn"),
     testPushBtn: document.getElementById("testPushBtn"),
-    enableNotifBtn: document.getElementById("enableNotifBtn"),
   };
+
+  let toastTimer = null;
+  function toast(msg) {
+    if (!els.toast) {
+      window.alert(msg);
+      return;
+    }
+    els.toast.hidden = false;
+    els.toast.textContent = String(msg || "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.hidden = true;
+    }, 3200);
+  }
+
+  function setRunning(running) {
+    if (els.startBtn) els.startBtn.disabled = running;
+    if (els.stopBtn) els.stopBtn.disabled = !running;
+    if (els.startBtnMobile) els.startBtnMobile.disabled = running;
+    if (els.stopBtnMobile) els.stopBtnMobile.disabled = !running;
+  }
 
   /** @type {WebSocket | null} */
   let ws = null;
@@ -116,7 +142,12 @@
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
-      chip.innerHTML = `<span>${sym}</span><span class="x">×</span>`;
+      const name = document.createElement("span");
+      name.textContent = sym;
+      const x = document.createElement("span");
+      x.className = "x";
+      x.textContent = "×";
+      chip.append(name, x);
       chip.title = "Убрать";
       chip.addEventListener("click", () => {
         symbols = symbols.filter((s) => s !== sym);
@@ -346,8 +377,7 @@
   function start() {
     stop(false);
     clearUiLists();
-    els.startBtn.disabled = true;
-    els.stopBtn.disabled = false;
+    setRunning(true);
     setConn("offline", "connecting");
     subscribed = new Set();
 
@@ -365,8 +395,7 @@
     ws.addEventListener("message", handleMessage);
     ws.addEventListener("close", () => {
       setConn("offline", "offline");
-      els.startBtn.disabled = false;
-      els.stopBtn.disabled = true;
+      setRunning(false);
     });
     ws.addEventListener("error", () => setConn("error", "socket error"));
   }
@@ -384,8 +413,7 @@
     ws = null;
     subscribed = new Set();
     if (resetButtons) {
-      els.startBtn.disabled = false;
-      els.stopBtn.disabled = true;
+      setRunning(false);
       setConn("offline", "offline");
     }
   }
@@ -408,68 +436,127 @@
     } catch (_) {}
   }
 
+  function feedRow(sideText, sideClass, metaText, usdText, usdClass) {
+    const li = document.createElement("li");
+    const side = document.createElement("span");
+    side.className = sideClass || "meta";
+    side.textContent = sideText;
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = metaText;
+    const usd = document.createElement("span");
+    usd.className = usdClass || "usd";
+    usd.textContent = usdText;
+    li.append(side, meta, usd);
+    return li;
+  }
+
   async function refreshAccount() {
     try {
-      const [stRes, posRes, ordRes] = await Promise.all([
-        fetch("/api/okx/status"),
-        fetch("/api/okx/positions"),
-        fetch("/api/okx/orders"),
-      ]);
-      if (stRes.status === 401 || posRes.status === 401 || ordRes.status === 401) {
-        if (els.accountMode) els.accountMode.textContent = "sign-in required";
+      const res = await fetch("/api/okx/account");
+      if (res.status === 401) {
+        if (els.accountMode) els.accountMode.textContent = "нужен вход";
+        if (els.accountHint) els.accountHint.textContent = "Обновите страницу и войдите в Cursor.";
         return;
       }
-      const st = await stRes.json().catch(() => null);
-      const pos = await posRes.json().catch(() => null);
-      const ord = await ordRes.json().catch(() => null);
-      if (els.accountMode) {
-        const mode = st?.mode || (pos?.sample ? "sample" : "live");
-        const ntfy = st?.watch?.ntfyConfigured ? " · ntfy on" : "";
-        els.accountMode.textContent = mode + ntfy;
+      const acc = await res.json().catch(() => null);
+      if (!acc) {
+        if (els.accountMode) els.accountMode.textContent = "error";
+        return;
       }
-      if (els.positionsList && pos) {
-        els.positionsList.innerHTML = "";
-        const rows = (pos.data || []).filter((p) => Number(p.pos) !== 0);
-        if (!rows.length) {
-          const li = document.createElement("li");
-          li.innerHTML = `<span class="meta">${pos.sample ? "sample · " : ""}нет открытых SWAP позиций</span><span></span><span></span>`;
-          els.positionsList.appendChild(li);
+
+      const live = Boolean(acc.connected) && !acc.sample;
+      if (els.accountMode) {
+        els.accountMode.textContent = live
+          ? acc.simulated
+            ? "live · demo"
+            : "live"
+          : "sample";
+      }
+      if (els.accountHint) {
+        if (!live) {
+          els.accountHint.textContent = "Ключи OKX не видит сервер — проверьте Secrets и republish.";
+        } else if (acc.msg) {
+          els.accountHint.textContent = `OKX: ${acc.msg}`;
         } else {
-          for (const p of rows.slice(0, 20)) {
-            const li = document.createElement("li");
+          const nPos = (acc.positions || []).length;
+          const nOrd = (acc.orders || []).length;
+          const nFill = (acc.fills || []).length;
+          els.accountHint.textContent =
+            nPos + nOrd + nFill === 0
+              ? "Ключи ок, но открытых позиций/ордеров и недавних fills нет."
+              : `Позиции: ${nPos} · Ордера: ${nOrd} · Сделки: ${nFill}`;
+        }
+      }
+
+      if (els.positionsList) {
+        els.positionsList.innerHTML = "";
+        const rows = acc.positions || [];
+        if (!rows.length) {
+          els.positionsList.appendChild(feedRow("—", "meta", "Нет открытых позиций", "", "meta"));
+        } else {
+          for (const p of rows.slice(0, 30)) {
             const side = String(p.posSide || "").toLowerCase();
             const upl = Number(p.upl || 0);
-            li.innerHTML = `
-              <span class="${side === "long" || side === "net" ? "side-buy" : "side-sell"}">${(side || "pos").toUpperCase()}</span>
-              <span class="meta">${p.instId} · ${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x</span>
-              <span class="usd ${upl >= 0 ? "side-buy" : "side-sell"}">${upl >= 0 ? "+" : ""}${upl.toFixed(2)}</span>
-            `;
-            els.positionsList.appendChild(li);
+            const sideClass = side === "short" || Number(p.pos) < 0 ? "side-sell" : "side-buy";
+            els.positionsList.appendChild(
+              feedRow(
+                (side || "POS").toUpperCase(),
+                sideClass,
+                `${p.instId} · ${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x`,
+                `${upl >= 0 ? "+" : ""}${upl.toFixed(2)}`,
+                `usd ${upl >= 0 ? "side-buy" : "side-sell"}`
+              )
+            );
           }
         }
       }
-      if (els.ordersList && ord) {
+
+      if (els.ordersList) {
         els.ordersList.innerHTML = "";
-        const rows = ord.data || [];
+        const rows = acc.orders || [];
         if (!rows.length) {
-          const li = document.createElement("li");
-          li.innerHTML = `<span class="meta">${ord.sample ? "sample · " : ""}нет pending ордеров</span><span></span><span></span>`;
-          els.ordersList.appendChild(li);
+          els.ordersList.appendChild(feedRow("—", "meta", "Нет pending/algo ордеров", "", "meta"));
         } else {
-          for (const o of rows.slice(0, 20)) {
-            const li = document.createElement("li");
-            const side = String(o.side || "").toLowerCase();
-            li.innerHTML = `
-              <span class="${side === "buy" ? "side-buy" : "side-sell"}">${(side || o.ordType || "ORD").toUpperCase()}</span>
-              <span class="meta">${o.instId} · ${o.px || o.ordPx || "—"} · ${o.sz || ""}</span>
-              <span class="usd">${o.state || ""}</span>
-            `;
-            els.ordersList.appendChild(li);
+          for (const o of rows.slice(0, 30)) {
+            const side = String(o.side || o.posSide || "").toLowerCase();
+            els.ordersList.appendChild(
+              feedRow(
+                (side || o.ordType || "ORD").toUpperCase(),
+                side === "sell" || side === "short" ? "side-sell" : "side-buy",
+                `${o.instId} · ${o.px || o.ordPx || o.triggerPx || "—"} · ${o.sz || o.actualSz || ""}`,
+                String(o.state || (o._algo ? "algo" : "")),
+                "usd"
+              )
+            );
+          }
+        }
+      }
+
+      if (els.fillsList) {
+        els.fillsList.innerHTML = "";
+        const rows = acc.fills || [];
+        if (!rows.length) {
+          els.fillsList.appendChild(feedRow("—", "meta", "Нет недавних fills", "", "meta"));
+        } else {
+          for (const f of rows.slice(0, 30)) {
+            const side = String(f.side || "").toLowerCase();
+            const ts = f.ts ? fmtTime(Number(f.ts)) : "";
+            els.fillsList.appendChild(
+              feedRow(
+                (side || "FILL").toUpperCase(),
+                side === "sell" ? "side-sell" : "side-buy",
+                `${ts} · ${f.instId} · ${f.fillPx || f.px} × ${f.fillSz || f.sz}`,
+                String(f.fee != null ? `fee ${f.fee}` : ""),
+                "usd"
+              )
+            );
           }
         }
       }
     } catch (_) {
       if (els.accountMode) els.accountMode.textContent = "unavailable";
+      if (els.accountHint) els.accountHint.textContent = "Не удалось загрузить аккаунт.";
     }
   }
 
@@ -505,36 +592,47 @@
     }
   });
 
+  if (els.refreshAccountBtn) {
+    els.refreshAccountBtn.addEventListener("click", () => {
+      refreshAccount();
+      toast("Обновляю сделки…");
+    });
+  }
+
   els.saveWatchBtn.addEventListener("click", async () => {
     localStorage.setItem(LS_NTFY, String(els.ntfyTopic.value || "").trim());
     await syncServerSettings();
-    els.pushHint && (document.getElementById("pushHint").textContent = "Настройки watchlist/ntfy сохранены.");
+    const hint = document.getElementById("pushHint");
+    if (hint) hint.textContent = "Сохранено.";
+    toast("Настройки сохранены");
   });
 
   els.testPushBtn.addEventListener("click", async () => {
     await syncServerSettings();
     try {
       const res = await fetch("/api/watch/test-push", { method: "POST" });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        toast("Войдите в Cursor и обновите страницу");
+        return;
+      }
       const ok = json?.data?.sent;
-      alert(ok ? "Тестовый пуш отправлен в ntfy" : `Пуш не ушёл: ${json?.data?.reason || "нет topic"}`);
+      if (ok) {
+        toast("Пуш отправлен — смотрите ntfy");
+        return;
+      }
+      toast(`Пуш не ушёл: ${json?.data?.reason || json?.msg || res.status}`);
     } catch (e) {
-      alert("Ошибка теста пуша");
+      toast(`Ошибка пуша: ${e && e.message ? e.message : e}`);
     }
   });
 
-  els.enableNotifBtn.addEventListener("click", async () => {
-    if (!("Notification" in window)) {
-      alert("Notification API недоступен в этом браузере");
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    alert(perm === "granted" ? "Уведомления разрешены. Добавьте сайт на экран Домой." : `Статус: ${perm}`);
-  });
-
-  els.startBtn.addEventListener("click", start);
-  els.stopBtn.addEventListener("click", () => stop(true));
+  if (els.startBtn) els.startBtn.addEventListener("click", start);
+  if (els.stopBtn) els.stopBtn.addEventListener("click", () => stop(true));
+  if (els.startBtnMobile) els.startBtnMobile.addEventListener("click", start);
+  if (els.stopBtnMobile) els.stopBtnMobile.addEventListener("click", () => stop(true));
   window.addEventListener("beforeunload", () => stop(false));
+  setRunning(false);
 
   // init
   const savedTopic = localStorage.getItem(LS_NTFY) || "";

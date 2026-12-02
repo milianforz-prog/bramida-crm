@@ -7,7 +7,6 @@ import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { getIdentity } from "./cursor/identity.js";
 import {
@@ -17,6 +16,7 @@ import {
   getRecentEvents,
   sendTestPush,
 } from "./watch_engine.js";
+import { hasOkxCreds, getAccountBundle, getPositions, getPendingOrders } from "./okx_api.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -24,78 +24,7 @@ const PORT = Number(process.env.PORT || 8765);
 const HOST = process.env.HOST || "127.0.0.1";
 
 function hasCreds() {
-  return Boolean(
-    process.env.OKX_API_KEY &&
-      process.env.OKX_SECRET_KEY &&
-      process.env.OKX_PASSPHRASE
-  );
-}
-
-function samplePositions() {
-  return {
-    code: "0",
-    sample: true,
-    msg: "sample data — OKX secrets not available in this runtime",
-    data: [
-      {
-        instId: "PIEVERSE-USDT-SWAP",
-        posSide: "long",
-        pos: "524",
-        avgPx: "2.9607",
-        upl: "0",
-        lever: "3",
-        mgnMode: "isolated",
-      },
-    ],
-  };
-}
-
-function okxPrivateGet(requestPath) {
-  return new Promise((resolve, reject) => {
-    if (!hasCreds()) {
-      resolve(samplePositions());
-      return;
-    }
-    const timestamp = new Date().toISOString();
-    const prehash = `${timestamp}GET${requestPath}`;
-    const sign = crypto
-      .createHmac("sha256", process.env.OKX_SECRET_KEY)
-      .update(prehash)
-      .digest("base64");
-
-    const req = https.request(
-      {
-        hostname: "www.okx.com",
-        path: requestPath,
-        method: "GET",
-        headers: {
-          "OK-ACCESS-KEY": process.env.OKX_API_KEY,
-          "OK-ACCESS-SIGN": sign,
-          "OK-ACCESS-TIMESTAMP": timestamp,
-          "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
-          "Content-Type": "application/json",
-          "User-Agent": "WhaleBuyMonitor/1.3",
-        },
-      },
-      (res) => {
-        let raw = "";
-        res.on("data", (c) => (raw += c));
-        res.on("end", () => {
-          try {
-            resolve(JSON.parse(raw));
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
-    );
-    req.on("error", reject);
-    req.setTimeout(10000, () => {
-      req.destroy();
-      reject(new Error("OKX timeout"));
-    });
-    req.end();
-  });
+  return hasOkxCreds();
 }
 
 function proxyPublicTrades(instId, limit) {
@@ -197,25 +126,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (u.pathname === "/api/okx/account" && method === "GET") {
+      if (!(await requireViewer(req, res))) return;
+      const bundle = await getAccountBundle();
+      sendJson(res, 200, bundle);
+      return;
+    }
+
     if (u.pathname === "/api/okx/positions" && method === "GET") {
       if (!(await requireViewer(req, res))) return;
-      const data = await okxPrivateGet("/api/v5/account/positions?instType=SWAP");
+      const data = await getPositions();
       sendJson(res, 200, data);
       return;
     }
 
     if (u.pathname === "/api/okx/orders" && method === "GET") {
       if (!(await requireViewer(req, res))) return;
-      if (!hasCreds()) {
-        sendJson(res, 200, {
-          code: "0",
-          sample: true,
-          msg: "sample data — OKX secrets not available in this runtime",
-          data: [],
-        });
-        return;
-      }
-      const data = await okxPrivateGet("/api/v5/trade/orders-pending?instType=SWAP");
+      const data = await getPendingOrders();
       sendJson(res, 200, data);
       return;
     }

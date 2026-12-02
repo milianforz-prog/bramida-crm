@@ -3,7 +3,7 @@
  * Sends iPhone pushes via ntfy when NTFY_TOPIC (or runtime topic) is set.
  */
 import https from "node:https";
-import crypto from "node:crypto";
+import { hasOkxCreds, getPositions } from "./okx_api.js";
 
 const DEFAULT_SYMBOLS = ["PIEVERSE-USDT-SWAP", "MMT-USDT", "BTC-USDT"];
 
@@ -41,17 +41,10 @@ let tradeTimer = null;
 let posTimer = null;
 let started = false;
 
-function hasOkxCreds() {
-  return Boolean(
-    process.env.OKX_API_KEY &&
-      process.env.OKX_SECRET_KEY &&
-      process.env.OKX_PASSPHRASE
-  );
-}
-
 function httpsJson(url, headers = {}, method = "GET", body = null) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
+    const payload = body == null ? null : Buffer.from(String(body), "utf8");
     const req = https.request(
       {
         hostname: u.hostname,
@@ -61,17 +54,20 @@ function httpsJson(url, headers = {}, method = "GET", body = null) {
           "User-Agent": "WhaleBuyMonitor/1.3",
           Accept: "application/json",
           ...headers,
+          ...(payload ? { "Content-Length": String(payload.length) } : {}),
         },
       },
       (res) => {
         let raw = "";
         res.on("data", (c) => (raw += c));
         res.on("end", () => {
+          let json = null;
           try {
-            resolve({ status: res.statusCode || 0, json: raw ? JSON.parse(raw) : null, raw });
-          } catch (e) {
-            reject(e);
+            json = raw ? JSON.parse(raw) : null;
+          } catch (_) {
+            json = null;
           }
+          resolve({ status: res.statusCode || 0, json, raw });
         });
       }
     );
@@ -80,28 +76,49 @@ function httpsJson(url, headers = {}, method = "GET", body = null) {
       req.destroy();
       reject(new Error("timeout"));
     });
-    if (body) req.write(body);
+    if (payload) req.write(payload);
     req.end();
   });
 }
 
+function activeNtfyTopic() {
+  const fromEnv = String(process.env.NTFY_TOPIC || "").trim();
+  if (fromEnv) return fromEnv;
+  return String(settings.ntfyTopic || "").trim();
+}
+
 async function ntfy(title, message, tags = "warning") {
-  const topic = settings.ntfyTopic;
+  const topic = activeNtfyTopic();
+  settings.ntfyTopic = topic;
   if (!topic) return { sent: false, reason: "no_topic" };
-  const url = `${settings.ntfyServer}/${encodeURIComponent(topic)}`;
+
+  // JSON publish avoids non-ASCII HTTP header issues (Cyrillic titles).
+  const tagList = String(tags || "warning")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const payload = JSON.stringify({
+    topic,
+    title: String(title || "Whale Monitor"),
+    message: String(message || ""),
+    priority: 4,
+    tags: tagList,
+  });
+
   try {
-    await httpsJson(
-      url,
-      {
-        Title: title,
-        Priority: "high",
-        Tags: tags,
-        "Content-Type": "text/plain; charset=utf-8",
-      },
+    const base = settings.ntfyServer || "https://ntfy.sh";
+    const { status, raw } = await httpsJson(
+      base,
+      { "Content-Type": "application/json; charset=utf-8" },
       "POST",
-      message
+      payload
     );
-    return { sent: true };
+    if (status >= 200 && status < 300) return { sent: true, status };
+    return {
+      sent: false,
+      reason: `ntfy_http_${status}`,
+      detail: String(raw || "").slice(0, 180),
+    };
   } catch (e) {
     return { sent: false, reason: String(e && e.message ? e.message : e) };
   }
@@ -184,27 +201,10 @@ async function pollTrades(instId) {
   }
 }
 
-async function okxPrivateGet(requestPath) {
-  const timestamp = new Date().toISOString();
-  const prehash = `${timestamp}GET${requestPath}`;
-  const sign = crypto
-    .createHmac("sha256", process.env.OKX_SECRET_KEY)
-    .update(prehash)
-    .digest("base64");
-  const { json } = await httpsJson(`https://www.okx.com${requestPath}`, {
-    "OK-ACCESS-KEY": process.env.OKX_API_KEY,
-    "OK-ACCESS-SIGN": sign,
-    "OK-ACCESS-TIMESTAMP": timestamp,
-    "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
-    "Content-Type": "application/json",
-  });
-  return json;
-}
-
 async function pollPositions() {
   if (!hasOkxCreds()) return;
-  const json = await okxPrivateGet("/api/v5/account/positions?instType=SWAP");
-  if (!json || json.code !== "0" || !Array.isArray(json.data)) return;
+  const json = await getPositions();
+  if (!json || String(json.code) !== "0" || !Array.isArray(json.data)) return;
   for (const p of json.data) {
     const pos = Number(p.pos);
     if (!pos) {
@@ -222,19 +222,19 @@ async function pollPositions() {
     if (!prev && cooldownOk(`pos-open:${p.instId}`, 60000)) {
       await emitAlert(
         "position_open",
-        `Позиция ${p.posSide || ""} ${p.instId}`,
-        `${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x`,
+        `Position opened ${p.instId}`,
+        `${String(p.posSide || "pos")} · ${p.lever || "?"}x`,
         p.instId
       );
     }
 
-    // Rough “important PnL” nudge: ±3% of notional
+    // Rough “important PnL” nudge: ±3% of notional (no size/avg in push body).
     const notional = Math.abs(pos) * (avg || 0);
     if (notional > 0 && Math.abs(upl) / notional >= 0.03 && cooldownOk(`pnl:${p.instId}:${upl >= 0 ? "up" : "dn"}`, 120000)) {
       await emitAlert(
         upl >= 0 ? "position_pnl_up" : "position_pnl_down",
-        `PnL ${upl >= 0 ? "+" : ""}${upl.toFixed(2)} USDT · ${p.instId}`,
-        `${p.posSide || ""} ${p.pos} @ ${p.avgPx}`,
+        `PnL move ${p.instId}`,
+        upl >= 0 ? "unrealized profit threshold" : "unrealized loss threshold",
         p.instId
       );
     }
@@ -252,11 +252,18 @@ async function tickTrades() {
 }
 
 export function getWatchSettings() {
+  const topic = activeNtfyTopic();
   return {
-    ...settings,
-    ntfyConfigured: Boolean(settings.ntfyTopic),
-    watching: started,
     symbols: [...settings.symbols],
+    whaleUsd: settings.whaleUsd,
+    clusterSec: settings.clusterSec,
+    clusterUsd: settings.clusterUsd,
+    ntfyServer: settings.ntfyServer,
+    positionPollSec: settings.positionPollSec,
+    // Do not expose the raw topic secret to the browser.
+    ntfyConfigured: Boolean(topic),
+    ntfyTopicSet: Boolean(topic),
+    watching: started,
   };
 }
 
@@ -301,5 +308,5 @@ export function startWatchEngine() {
 }
 
 export async function sendTestPush() {
-  return ntfy("Whale Monitor", "Тестовый пуш: мониторинг подключен", "white_check_mark");
+  return ntfy("Whale Monitor", "Test push: monitoring connected", "white_check_mark");
 }

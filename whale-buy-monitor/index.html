@@ -4,8 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Whales" />
   <meta name="theme-color" content="#0c1210" />
+  <meta name="format-detection" content="telephone=no" />
   <title>Whale Monitor — OKX</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -13,14 +16,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=1.5" />
 </head>
 <body>
   <div class="bg"></div>
   <div class="app">
     <header class="top">
       <div>
-        <p class="eyebrow">OKX · multi watch · push</p>
+        <p class="eyebrow">OKX · watch · push</p>
         <h1>Whale Monitor</h1>
       </div>
       <div class="status" id="connStatus" data-state="offline">
@@ -33,21 +36,21 @@
       <label class="grow">
         Добавить пару
         <div class="row">
-          <input id="symbolInput" type="text" value="PIEVERSE-USDT-SWAP" spellcheck="false" placeholder="BTC-USDT или PIEVERSE-USDT-SWAP" />
-          <button id="addSymbolBtn" type="button" class="ghost">+</button>
+          <input id="symbolInput" type="text" value="PIEVERSE-USDT-SWAP" spellcheck="false" autocomplete="off" autocapitalize="characters" placeholder="BTC-USDT / PIEVERSE-USDT-SWAP" />
+          <button id="addSymbolBtn" type="button" class="ghost" aria-label="Добавить">+</button>
         </div>
       </label>
       <label>
-        Кит от, USDT
-        <input id="whaleUsd" type="number" min="20" step="20" value="200" />
+        Кит от, $
+        <input id="whaleUsd" type="number" inputmode="numeric" min="20" step="20" value="200" />
       </label>
       <label>
         Кластер, сек
-        <input id="clusterSec" type="number" min="5" step="5" value="60" />
+        <input id="clusterSec" type="number" inputmode="numeric" min="5" step="5" value="60" />
       </label>
       <label>
-        Кластер от, USDT
-        <input id="clusterUsd" type="number" min="50" step="50" value="800" />
+        Кластер от, $
+        <input id="clusterUsd" type="number" inputmode="numeric" min="50" step="50" value="800" />
       </label>
       <label class="check">
         <input id="soundOn" type="checkbox" checked />
@@ -57,8 +60,10 @@
         <input id="notifyOn" type="checkbox" checked />
         Пуш
       </label>
-      <button id="startBtn" type="button">Старт</button>
-      <button id="stopBtn" type="button" class="ghost" disabled>Стоп</button>
+      <div class="desktop-actions">
+        <button id="startBtn" type="button">Старт</button>
+        <button id="stopBtn" type="button" class="ghost" disabled>Стоп</button>
+      </div>
     </section>
 
     <section class="watchlist-wrap">
@@ -71,32 +76,31 @@
 
     <section class="controls push-box">
       <label class="grow">
-        ntfy topic (iPhone)
-        <input id="ntfyTopic" type="text" placeholder="например: alex-okx-alerts" spellcheck="false" />
+        ntfy topic
+        <input id="ntfyTopic" type="text" placeholder="имя канала из ntfy" spellcheck="false" autocomplete="off" />
       </label>
       <button id="saveWatchBtn" type="button" class="ghost">Сохранить</button>
       <button id="testPushBtn" type="button" class="ghost">Тест пуш</button>
-      <button id="enableNotifBtn" type="button" class="ghost">Разрешить iOS</button>
     </section>
     <p class="hint" id="pushHint">
-      Для пуша на iPhone: App Store → ntfy → Subscribe to topic. На Safari: «На экран Домой», затем разрешите уведомления.
+      Пуш: App Store → ntfy → подписка на topic → то же имя здесь или в Secrets.
     </p>
 
     <section class="metrics">
-      <article>
-        <p class="m-label">Активная цена</p>
+      <article class="span2">
+        <p class="m-label">Цена</p>
         <p class="m-value" id="lastPrice">—</p>
       </article>
       <article>
-        <p class="m-label">Whale buy 5м</p>
+        <p class="m-label">Buy 5м</p>
         <p class="m-value buy" id="buy5m">$0</p>
       </article>
       <article>
-        <p class="m-label">Whale sell 5м</p>
+        <p class="m-label">Sell 5м</p>
         <p class="m-value sell" id="sell5m">$0</p>
       </article>
       <article>
-        <p class="m-label">Net flow 5м</p>
+        <p class="m-label">Net 5м</p>
         <p class="m-value" id="net5m">$0</p>
       </article>
       <article>
@@ -104,7 +108,7 @@
         <p class="m-value buy" id="clusterBuy">$0</p>
         <div class="bar"><i id="clusterBuyBar"></i></div>
       </article>
-      <article>
+      <article class="span2">
         <p class="m-label">Sell cluster</p>
         <p class="m-value sell" id="clusterSell">$0</p>
         <div class="bar sell"><i id="clusterSellBar"></i></div>
@@ -118,17 +122,31 @@
 
     <section class="panel account-panel">
       <div class="panel-head">
-        <h2>Мои сделки OKX (read-only)</h2>
-        <span id="accountMode">sample</span>
+        <h2>Мои сделки OKX</h2>
+        <div class="row" style="gap:0.4rem;align-items:center">
+          <button id="refreshAccountBtn" type="button" class="ghost compact" aria-label="Обновить">↻</button>
+          <span id="accountMode">…</span>
+        </div>
+      </div>
+      <p class="hint" id="accountHint" style="margin:0.55rem 0.85rem">Загрузка…</p>
+      <div class="panel-head tight" style="padding-left:0.85rem;padding-right:0.85rem">
+        <h2>Позиции</h2>
       </div>
       <ul id="positionsList" class="feed"></ul>
+      <div class="panel-head tight" style="padding-left:0.85rem;padding-right:0.85rem">
+        <h2>Ордера</h2>
+      </div>
       <ul id="ordersList" class="feed"></ul>
+      <div class="panel-head tight" style="padding-left:0.85rem;padding-right:0.85rem">
+        <h2>История сделок</h2>
+      </div>
+      <ul id="fillsList" class="feed"></ul>
     </section>
 
     <section class="panels">
       <div class="panel">
         <div class="panel-head">
-          <h2>Алерты (киты + сделки)</h2>
+          <h2>Алерты</h2>
           <span id="alertCount">0</span>
         </div>
         <ul id="alertsList" class="feed"></ul>
@@ -143,10 +161,16 @@
     </section>
 
     <footer>
-      Мульти-пары · киты buy/sell · мониторинг позиций · пуш через ntfy / Notification API.
-      Без автоторговли. Не финансовый совет.
+      Мульти-пары · киты buy/sell · позиции · ntfy. Без автоторговли.
     </footer>
   </div>
-  <script src="./app.js"></script>
+
+  <div class="mobile-bar" id="mobileBar">
+    <button id="startBtnMobile" type="button">Старт</button>
+    <button id="stopBtnMobile" type="button" class="ghost" disabled>Стоп</button>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="./app.js?v=1.5"></script>
 </body>
 </html>
