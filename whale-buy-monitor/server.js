@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
  * Whale Buy Monitor server.
- * Serves static UI + OKX public trades proxy + read-only account endpoints.
+ * Serves static UI + OKX public trades proxy + authenticated read-only account endpoints.
  * Secrets (never in browser): OKX_API_KEY, OKX_SECRET_KEY, OKX_PASSPHRASE
+ * Account routes require Cursor signed-in identity (private/team app gate).
  */
-const http = require("http");
-const https = require("https");
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const { URL } = require("url");
+import http from "node:http";
+import https from "node:https";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { getIdentity } from "./cursor/identity.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8765);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -66,7 +69,7 @@ function okxPrivateGet(requestPath) {
           "OK-ACCESS-TIMESTAMP": timestamp,
           "OK-ACCESS-PASSPHRASE": process.env.OKX_PASSPHRASE,
           "Content-Type": "application/json",
-          "User-Agent": "WhaleBuyMonitor/1.1",
+          "User-Agent": "WhaleBuyMonitor/1.2",
         },
       },
       (res) => {
@@ -99,7 +102,7 @@ function proxyPublicTrades(instId, limit) {
         path: q,
         method: "GET",
         headers: {
-          "User-Agent": "WhaleBuyMonitor/1.1",
+          "User-Agent": "WhaleBuyMonitor/1.2",
           Accept: "application/json",
         },
       },
@@ -118,9 +121,22 @@ function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Cache-Control": "no-store",
+    "Cache-Control": "private, no-store",
   });
   res.end(body);
+}
+
+async function requireViewer(req, res) {
+  const identity = await getIdentity(req);
+  if (!identity.verified) {
+    sendJson(res, 401, {
+      code: "401",
+      msg: "unauthorized",
+      reason: identity.reason || "missing_identity",
+    });
+    return null;
+  }
+  return identity;
 }
 
 function contentType(filePath) {
@@ -141,6 +157,7 @@ const server = http.createServer(async (req, res) => {
     const u = new URL(req.url || "/", `http://${HOST}:${PORT}`);
 
     if (u.pathname === "/api/okx/status") {
+      if (!(await requireViewer(req, res))) return;
       sendJson(res, 200, {
         code: "0",
         connected: hasCreds(),
@@ -150,12 +167,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (u.pathname === "/api/okx/positions") {
+      if (!(await requireViewer(req, res))) return;
       const data = await okxPrivateGet("/api/v5/account/positions?instType=SWAP");
       sendJson(res, 200, data);
       return;
     }
 
     if (u.pathname === "/api/okx/orders") {
+      if (!(await requireViewer(req, res))) return;
       if (!hasCreds()) {
         sendJson(res, 200, {
           code: "0",

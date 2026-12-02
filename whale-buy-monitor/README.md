@@ -25,7 +25,7 @@ npm start
 
 Задайте пороги и нажмите **Старт**.
 
-`server.js` отдаёт статику, проксирует `/api/okx/trades` и (read-only) позиции/ордера через `OKX_API_KEY` / `OKX_SECRET_KEY` / `OKX_PASSPHRASE`. Без секретов показывает sample data. Live-лента китов — из браузера в OKX WebSocket.
+`server.js` отдаёт статику, проксирует `/api/okx/trades` и (read-only) позиции/ордера через `OKX_API_KEY` / `OKX_SECRET_KEY` / `OKX_PASSPHRASE`. Эндпоинты аккаунта требуют Cursor identity (в private/team app). Без секретов — sample data. Live-лента китов — из браузера в OKX WebSocket.
 
 ## Пороги для MMT (ориентир)
 

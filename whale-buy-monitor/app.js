@@ -328,11 +328,18 @@
 
   async function refreshAccount() {
     try {
-      const [st, pos, ord] = await Promise.all([
-        fetch("/api/okx/status").then((r) => r.json()).catch(() => null),
-        fetch("/api/okx/positions").then((r) => r.json()).catch(() => null),
-        fetch("/api/okx/orders").then((r) => r.json()).catch(() => null),
+      const [stRes, posRes, ordRes] = await Promise.all([
+        fetch("/api/okx/status"),
+        fetch("/api/okx/positions"),
+        fetch("/api/okx/orders"),
       ]);
+      if (stRes.status === 401 || posRes.status === 401 || ordRes.status === 401) {
+        if (els.accountMode) els.accountMode.textContent = "sign-in required";
+        return;
+      }
+      const st = await stRes.json().catch(() => null);
+      const pos = await posRes.json().catch(() => null);
+      const ord = await ordRes.json().catch(() => null);
       if (els.accountMode) {
         els.accountMode.textContent = st?.mode || (pos?.sample ? "sample" : "live");
       }
@@ -378,7 +385,7 @@
         }
       }
     } catch (_) {
-      /* ignore */
+      if (els.accountMode) els.accountMode.textContent = "unavailable";
     }
   }
 
