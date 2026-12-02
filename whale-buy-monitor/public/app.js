@@ -268,21 +268,31 @@
     els.alertCount.textContent = String(alertCount);
     const li = document.createElement("li");
     li.className = side === "buy" ? "cluster" : "cluster-sell";
-    li.innerHTML = `
-      <span class="${side === "buy" ? "side-buy" : "side-sell"}">${side.toUpperCase()}</span>
-      <span class="meta">${fmtTime(Date.now())} · ${title} · ${detail}</span>
-      <span class="usd">${money(usd)}</span>
-    `;
+    const sideEl = document.createElement("span");
+    sideEl.className = side === "buy" ? "side-buy" : "side-sell";
+    sideEl.textContent = String(side || "").toUpperCase();
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = `${fmtTime(Date.now())} · ${title} · ${detail}`;
+    const usdEl = document.createElement("span");
+    usdEl.className = "usd";
+    usdEl.textContent = money(usd);
+    li.append(sideEl, meta, usdEl);
     els.alertsList.prepend(li);
   }
 
   function pushTradeRow(trade) {
     const li = document.createElement("li");
-    li.innerHTML = `
-      <span class="${trade.side === "buy" ? "side-buy" : "side-sell"}">${trade.side.toUpperCase()}</span>
-      <span class="meta">${fmtTime(trade.ts)} · ${trade.instId} · ${trade.px} × ${trade.sz}</span>
-      <span class="usd">${money(trade.usd)}</span>
-    `;
+    const sideEl = document.createElement("span");
+    sideEl.className = trade.side === "buy" ? "side-buy" : "side-sell";
+    sideEl.textContent = String(trade.side || "").toUpperCase();
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = `${fmtTime(trade.ts)} · ${trade.instId} · ${trade.px} × ${trade.sz}`;
+    const usdEl = document.createElement("span");
+    usdEl.className = "usd";
+    usdEl.textContent = money(trade.usd);
+    li.append(sideEl, meta, usdEl);
     els.tradesList.prepend(li);
     while (els.tradesList.children.length > 160) els.tradesList.removeChild(els.tradesList.lastChild);
     els.tradeCount.textContent = String(els.tradesList.children.length);
@@ -657,6 +667,6 @@
   syncServerSettings();
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 })();

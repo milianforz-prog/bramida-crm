@@ -26,6 +26,8 @@ function writeStoredOwner(sub) {
   }
 }
 
+// Prefer explicit env; else a previously persisted owner. Never auto-claim from
+// whichever viewer hits an owner route first on a shared/team deployment.
 let ownerSub = (process.env.APP_OWNER_SUB || "").trim() || readStoredOwner();
 
 export function getOwnerSub() {
@@ -45,13 +47,24 @@ function claimOwner(sub) {
 export function isAppOwner(identity) {
   if (!identity || !identity.verified) return false;
   // Local simulated viewer is always the owner for development.
-  if (identity.simulated) return true;
+  if (identity.simulated) {
+    if (!ownerSub && identity.sub) claimOwner(identity.sub);
+    return true;
+  }
+
+  // Private single-owner apps: if no owner is configured yet, the first verified
+  // person may claim once — only when app visibility is private (not team).
+  const canAutoClaim =
+    !ownerSub &&
+    identity.kind === "person" &&
+    identity.appVisibility === "private";
 
   if (identity.kind === "person") {
-    if (!ownerSub) {
+    if (canAutoClaim) {
       claimOwner(identity.sub);
       return true;
     }
+    if (!ownerSub) return false;
     return identity.sub === ownerSub;
   }
 

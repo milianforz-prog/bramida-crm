@@ -89,7 +89,7 @@ function proxyPublicTrades(instId, limit) {
 
 export async function handleOkxStatus(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   return json(200, {
     code: "0",
@@ -102,7 +102,7 @@ export async function handleOkxStatus(request) {
 
 export async function handleOkxAccount(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   const bundle = await getAccountBundle();
   return json(200, bundle);
@@ -110,14 +110,14 @@ export async function handleOkxAccount(request) {
 
 export async function handleOkxPositions(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   return json(200, await getPositions());
 }
 
 export async function handleOkxOrders(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   return json(200, await getPendingOrders());
 }
