@@ -461,122 +461,178 @@
     return li;
   }
 
+  function readBootAccount() {
+    const el = document.getElementById("boot-account");
+    if (!el) return null;
+    try {
+      return JSON.parse(el.textContent || "");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderAccount(acc) {
+    if (!acc) {
+      if (els.accountMode) els.accountMode.textContent = "error";
+      if (els.accountHint) els.accountHint.textContent = "Нет данных аккаунта.";
+      return;
+    }
+    if (String(acc.code) === "401") {
+      if (els.accountMode) els.accountMode.textContent = "нужен вход";
+      if (els.accountHint) els.accountHint.textContent = "Обновите страницу и войдите в Cursor.";
+      return;
+    }
+    if (String(acc.code) === "403") {
+      if (els.accountMode) els.accountMode.textContent = "forbidden";
+      if (els.accountHint) els.accountHint.textContent = "Только владелец приложения видит сделки.";
+      return;
+    }
+
+    const live = Boolean(acc.connected) && !acc.sample;
+    if (els.accountMode) {
+      els.accountMode.textContent = live
+        ? acc.simulated
+          ? "live · demo"
+          : "live"
+        : "sample";
+    }
+    if (els.accountHint) {
+      const env = acc.env || {};
+      const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
+      if (!live) {
+        els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}). Проверьте Secrets → republish.`;
+      } else if (acc.msg) {
+        els.accountHint.textContent = `OKX: ${acc.msg}`;
+      } else {
+        const nPos = (acc.positions || []).length;
+        const nOrd = (acc.orders || []).length;
+        const nFill = (acc.fills || []).length;
+        els.accountHint.textContent =
+          nPos + nOrd + nFill === 0
+            ? `Ключи ок (${secretBits}), но открытых позиций/ордеров и недавних fills нет.`
+            : `Позиции: ${nPos} · Ордера: ${nOrd} · Сделки: ${nFill}`;
+      }
+    }
+
+    if (els.positionsList) {
+      els.positionsList.innerHTML = "";
+      const rows = acc.positions || [];
+      if (!rows.length) {
+        els.positionsList.appendChild(feedRow("—", "meta", "Нет открытых позиций", "", "meta"));
+      } else {
+        for (const p of rows.slice(0, 30)) {
+          const side = String(p.posSide || "").toLowerCase();
+          const upl = Number(p.upl || 0);
+          const sideClass = side === "short" || Number(p.pos) < 0 ? "side-sell" : "side-buy";
+          els.positionsList.appendChild(
+            feedRow(
+              (side || "POS").toUpperCase(),
+              sideClass,
+              `${p.instId} · ${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x`,
+              `${upl >= 0 ? "+" : ""}${upl.toFixed(2)}`,
+              `usd ${upl >= 0 ? "side-buy" : "side-sell"}`
+            )
+          );
+        }
+      }
+    }
+
+    if (els.ordersList) {
+      els.ordersList.innerHTML = "";
+      const rows = acc.orders || [];
+      if (!rows.length) {
+        els.ordersList.appendChild(feedRow("—", "meta", "Нет pending/algo ордеров", "", "meta"));
+      } else {
+        for (const o of rows.slice(0, 30)) {
+          const side = String(o.side || o.posSide || "").toLowerCase();
+          els.ordersList.appendChild(
+            feedRow(
+              (side || o.ordType || "ORD").toUpperCase(),
+              side === "sell" || side === "short" ? "side-sell" : "side-buy",
+              `${o.instId} · ${o.px || o.ordPx || o.triggerPx || "—"} · ${o.sz || o.actualSz || ""}`,
+              String(o.state || (o._algo ? "algo" : "")),
+              "usd"
+            )
+          );
+        }
+      }
+    }
+
+    if (els.fillsList) {
+      els.fillsList.innerHTML = "";
+      const rows = acc.fills || [];
+      if (!rows.length) {
+        els.fillsList.appendChild(feedRow("—", "meta", "Нет недавних fills", "", "meta"));
+      } else {
+        for (const f of rows.slice(0, 30)) {
+          const side = String(f.side || "").toLowerCase();
+          const ts = f.ts ? fmtTime(Number(f.ts)) : "";
+          els.fillsList.appendChild(
+            feedRow(
+              (side || "FILL").toUpperCase(),
+              side === "sell" ? "side-sell" : "side-buy",
+              `${ts} · ${f.instId} · ${f.fillPx || f.px} × ${f.fillSz || f.sz}`,
+              String(f.fee != null ? `fee ${f.fee}` : ""),
+              "usd"
+            )
+          );
+        }
+      }
+    }
+  }
+
+  async function fetchAccountViaPage() {
+    // Prefer reloading account from SSR payload on `/` — works even when /api/* returns HTML.
+    const res = await fetch(`/?_ts=${Date.now()}`, {
+      cache: "no-store",
+      credentials: "include",
+      headers: { Accept: "text/html" },
+    });
+    const html = await res.text();
+    const m = html.match(/id="boot-account"[^>]*>\s*(\{[\s\S]*?\})\s*</);
+    if (!m) return null;
+    try {
+      return JSON.parse(m[1]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function fetchAccountViaApi() {
+    const res = await fetch("/api/okx/account", {
+      cache: "no-store",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    const ct = String(res.headers.get("content-type") || "");
+    if (!ct.includes("application/json")) return null;
+    return res.json().catch(() => null);
+  }
+
   async function refreshAccount() {
     try {
       if (els.accountHint) els.accountHint.textContent = "Загрузка сделок…";
-      const res = await fetch("/api/okx/account", { cache: "no-store" });
-      if (res.status === 401) {
-        if (els.accountMode) els.accountMode.textContent = "нужен вход";
-        if (els.accountHint) els.accountHint.textContent = "Обновите страницу и войдите в Cursor.";
-        return;
+
+      if (!window.__accountBootUsed) {
+        window.__accountBootUsed = true;
+        const boot = readBootAccount();
+        if (boot) {
+          renderAccount(boot);
+          // Still refresh in background below.
+        }
       }
-      const ct = String(res.headers.get("content-type") || "");
-      if (!ct.includes("application/json")) {
-        if (els.accountMode) els.accountMode.textContent = `http ${res.status}`;
+
+      let acc = await fetchAccountViaApi();
+      if (!acc) acc = await fetchAccountViaPage();
+      if (!acc) {
+        if (els.accountMode) els.accountMode.textContent = "http error";
         if (els.accountHint) {
           els.accountHint.textContent =
-            "API сделок недоступен (ответ не JSON). Сделайте hard refresh или подтвердите новый publish.";
+            "Не удалось обновить сделки (HTML вместо JSON). Hard refresh после publish.";
         }
         return;
       }
-      const acc = await res.json().catch(() => null);
-      if (!acc) {
-        if (els.accountMode) els.accountMode.textContent = "error";
-        if (els.accountHint) els.accountHint.textContent = "Пустой ответ /api/okx/account.";
-        return;
-      }
-
-      const live = Boolean(acc.connected) && !acc.sample;
-      if (els.accountMode) {
-        els.accountMode.textContent = live
-          ? acc.simulated
-            ? "live · demo"
-            : "live"
-          : "sample";
-      }
-      if (els.accountHint) {
-        const env = acc.env || {};
-        const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
-        if (!live) {
-          els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}). Проверьте Secrets → republish.`;
-        } else if (acc.msg) {
-          els.accountHint.textContent = `OKX: ${acc.msg}`;
-        } else {
-          const nPos = (acc.positions || []).length;
-          const nOrd = (acc.orders || []).length;
-          const nFill = (acc.fills || []).length;
-          els.accountHint.textContent =
-            nPos + nOrd + nFill === 0
-              ? `Ключи ок (${secretBits}), но открытых позиций/ордеров и недавних fills нет.`
-              : `Позиции: ${nPos} · Ордера: ${nOrd} · Сделки: ${nFill}`;
-        }
-      }
-
-      if (els.positionsList) {
-        els.positionsList.innerHTML = "";
-        const rows = acc.positions || [];
-        if (!rows.length) {
-          els.positionsList.appendChild(feedRow("—", "meta", "Нет открытых позиций", "", "meta"));
-        } else {
-          for (const p of rows.slice(0, 30)) {
-            const side = String(p.posSide || "").toLowerCase();
-            const upl = Number(p.upl || 0);
-            const sideClass = side === "short" || Number(p.pos) < 0 ? "side-sell" : "side-buy";
-            els.positionsList.appendChild(
-              feedRow(
-                (side || "POS").toUpperCase(),
-                sideClass,
-                `${p.instId} · ${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x`,
-                `${upl >= 0 ? "+" : ""}${upl.toFixed(2)}`,
-                `usd ${upl >= 0 ? "side-buy" : "side-sell"}`
-              )
-            );
-          }
-        }
-      }
-
-      if (els.ordersList) {
-        els.ordersList.innerHTML = "";
-        const rows = acc.orders || [];
-        if (!rows.length) {
-          els.ordersList.appendChild(feedRow("—", "meta", "Нет pending/algo ордеров", "", "meta"));
-        } else {
-          for (const o of rows.slice(0, 30)) {
-            const side = String(o.side || o.posSide || "").toLowerCase();
-            els.ordersList.appendChild(
-              feedRow(
-                (side || o.ordType || "ORD").toUpperCase(),
-                side === "sell" || side === "short" ? "side-sell" : "side-buy",
-                `${o.instId} · ${o.px || o.ordPx || o.triggerPx || "—"} · ${o.sz || o.actualSz || ""}`,
-                String(o.state || (o._algo ? "algo" : "")),
-                "usd"
-              )
-            );
-          }
-        }
-      }
-
-      if (els.fillsList) {
-        els.fillsList.innerHTML = "";
-        const rows = acc.fills || [];
-        if (!rows.length) {
-          els.fillsList.appendChild(feedRow("—", "meta", "Нет недавних fills", "", "meta"));
-        } else {
-          for (const f of rows.slice(0, 30)) {
-            const side = String(f.side || "").toLowerCase();
-            const ts = f.ts ? fmtTime(Number(f.ts)) : "";
-            els.fillsList.appendChild(
-              feedRow(
-                (side || "FILL").toUpperCase(),
-                side === "sell" ? "side-sell" : "side-buy",
-                `${ts} · ${f.instId} · ${f.fillPx || f.px} × ${f.fillSz || f.sz}`,
-                String(f.fee != null ? `fee ${f.fee}` : ""),
-                "usd"
-              )
-            );
-          }
-        }
-      }
+      renderAccount(acc);
     } catch (_) {
       if (els.accountMode) els.accountMode.textContent = "unavailable";
       if (els.accountHint) els.accountHint.textContent = "Не удалось загрузить аккаунт.";
@@ -666,7 +722,13 @@
   eventsTimer = setInterval(refreshServerEvents, 8_000);
   syncServerSettings();
 
+  // Disable SW: on iPhone it often served HTML for API/account and broke "Мои сделки".
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((r) => r.unregister());
+    }).catch(() => {});
+    if (window.caches && caches.keys) {
+      caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+    }
   }
 })();
