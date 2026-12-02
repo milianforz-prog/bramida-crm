@@ -164,8 +164,14 @@ async function renderIndex(req) {
     html = bootTag + html;
   }
   // Cache-bust client script
-  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.13");
-  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.13");
+  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.14");
+  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.14");
+  if (!html.includes("okx_account.js")) {
+    html = html.replace(
+      /<script src="\/app\.js/g,
+      '<script src="/okx_account.js?v=1.14"></script>\n  <script src="/app.js'
+    );
+  }
   return html;
 }
 

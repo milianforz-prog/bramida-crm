@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=1.13" />
+  <link rel="stylesheet" href="/styles.css?v=1.14" />
 </head>
 <body>
   <div class="bg"></div>
@@ -146,7 +146,7 @@
         <button id="clearOkxCredBtn" type="button" class="ghost">Очистить</button>
       </div>
       <p class="hint" style="margin:0 0.85rem 0.75rem">
-        Ключи только в этой сессии телефона (не в чат). Права Read на OKX, без IP whitelist.
+        Ключи остаются в телефоне и идут в OKX private WebSocket (минуя сервер Cursor). Нужны права Read, IP whitelist не нужен.
       </p>
       <div class="panel-head tight" style="padding-left:0.85rem;padding-right:0.85rem">
         <h2>Позиции</h2>
@@ -190,6 +190,7 @@
   </div>
   <div class="toast" id="toast" hidden></div>
 
-  <script src="/app.js?v=1.13"></script>
+  <script src="/okx_account.js?v=1.14"></script>
+  <script src="/app.js?v=1.14"></script>
 </body>
 </html>

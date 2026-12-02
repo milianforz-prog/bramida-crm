@@ -548,20 +548,18 @@
       const env = acc.env || {};
       const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
       if (!live) {
-        const src = env.source || "none";
         els.accountHint.textContent =
-          src === "session"
-            ? `Ключи из сессии отправлены, но OKX не ответил live. Проверьте права Read / passphrase.`
-            : `Вставьте OKX API Key / Secret / Passphrase ниже и нажмите «Сохранить ключи» — хост Cursor secrets не прокидывает (${secretBits}).`;
+          acc.msg ||
+          `Вставьте OKX API Key / Secret / Passphrase и нажмите «Сохранить ключи» — сделки идут через OKX WebSocket с телефона (${secretBits}).`;
       } else if (acc.msg) {
-        els.accountHint.textContent = `OKX: ${acc.msg}`;
+        els.accountHint.textContent = acc.msg;
       } else {
         const nPos = (acc.positions || []).length;
         const nOrd = (acc.orders || []).length;
         const nFill = (acc.fills || []).length;
         els.accountHint.textContent =
           nPos + nOrd + nFill === 0
-            ? `Ключи ок (${secretBits}), но открытых позиций/ордеров и недавних fills нет.`
+            ? `OKX WS live, но открытых позиций/ордеров нет.`
             : `Позиции: ${nPos} · Ордера: ${nOrd} · Сделки: ${nFill}`;
       }
     }
@@ -688,30 +686,60 @@
     return { ok: res.ok && json && json.code === "0", json, status: res.status };
   }
 
+  async function refreshAccountViaBrowserWs() {
+    const creds = loadOkxCreds();
+    if (!creds || !window.OkxAccountWS) return null;
+    if (window.OkxAccountWS.isLive()) {
+      return window.OkxAccountWS.snapshot();
+    }
+    try {
+      return await window.OkxAccountWS.connect(creds);
+    } catch (e) {
+      return {
+        code: "1",
+        connected: false,
+        sample: false,
+        msg: String(e && e.message ? e.message : e),
+        env: { hasApiKey: true, hasSecretKey: true, hasPassphrase: true, source: "browser-ws" },
+        positions: [],
+        orders: [],
+        fills: [],
+      };
+    }
+  }
+
   async function refreshAccount() {
     try {
       if (els.accountHint) els.accountHint.textContent = "Загрузка сделок…";
 
+      // Primary path: browser → OKX private WS (no Cursor server secrets).
+      const wsAcc = await refreshAccountViaBrowserWs();
+      if (wsAcc && (wsAcc.connected || wsAcc.msg)) {
+        renderAccount(wsAcc);
+        if (wsAcc.connected) return;
+      }
+
       if (!window.__accountBootUsed) {
         window.__accountBootUsed = true;
         const boot = readBootAccount();
-        if (boot) {
+        if (boot && !loadOkxCreds()) {
           renderAccount(boot);
-          // Still refresh in background below.
         }
       }
 
-      let acc = await fetchAccountViaApi();
-      if (!acc) acc = await fetchAccountViaPage();
-      if (!acc) {
-        if (els.accountMode) els.accountMode.textContent = "http error";
-        if (els.accountHint) {
-          els.accountHint.textContent =
-            "Не удалось обновить сделки (HTML вместо JSON). Hard refresh после publish.";
+      // Fallback only if no session keys yet.
+      if (!loadOkxCreds()) {
+        let acc = await fetchAccountViaApi();
+        if (!acc) acc = await fetchAccountViaPage();
+        if (acc) renderAccount(acc);
+        else if (!wsAcc) {
+          if (els.accountMode) els.accountMode.textContent = "нужны ключи";
+          if (els.accountHint) {
+            els.accountHint.textContent =
+              "Вставьте OKX ключи ниже и нажмите «Сохранить ключи».";
+          }
         }
-        return;
       }
-      renderAccount(acc);
     } catch (_) {
       if (els.accountMode) els.accountMode.textContent = "unavailable";
       if (els.accountHint) els.accountHint.textContent = "Не удалось загрузить аккаунт.";
@@ -757,6 +785,13 @@
     });
   }
 
+  if (window.OkxAccountWS) {
+    window.OkxAccountWS.onUpdate((acc) => renderAccount(acc));
+    window.OkxAccountWS.onStatus((msg) => {
+      if (els.accountHint && msg) els.accountHint.textContent = msg;
+    });
+  }
+
   if (els.saveOkxCredBtn) {
     els.saveOkxCredBtn.addEventListener("click", async () => {
       const apiKey = String(els.okxApiKey?.value || "").trim();
@@ -768,18 +803,31 @@
       }
       const creds = { apiKey, secretKey, passphrase };
       saveOkxCreds(creds);
-      toast("Сохраняю ключи…");
-      const saved = await saveCredsToServer(creds);
+      toast("Логин в OKX с телефона…");
       window.__accountBootUsed = true;
-      if (saved.ok && saved.json?.account) {
-        renderAccount(saved.json.account);
-        toast("Сделки загружены");
+      if (!window.OkxAccountWS) {
+        toast("okx_account.js не загрузился — hard refresh");
         return;
       }
-      if (saved.reason === "html_gate") {
-        toast("API закрыт гейтом — обновляю через POST account");
+      try {
+        const acc = await window.OkxAccountWS.connect(creds);
+        renderAccount(acc);
+        toast("OKX WS live");
+      } catch (e) {
+        renderAccount({
+          code: "1",
+          connected: false,
+          sample: false,
+          msg: String(e && e.message ? e.message : e),
+          env: { hasApiKey: true, hasSecretKey: true, hasPassphrase: true, source: "browser-ws" },
+          positions: [],
+          orders: [],
+          fills: [],
+        });
+        toast("Логин OKX не прошёл — проверь ключи/passphrase");
       }
-      await refreshAccount();
+      // Best-effort server store (may be blocked by gate — ignore).
+      saveCredsToServer(creds).catch(() => {});
     });
   }
 
@@ -789,6 +837,7 @@
       if (els.okxApiKey) els.okxApiKey.value = "";
       if (els.okxSecretKey) els.okxSecretKey.value = "";
       if (els.okxPassphrase) els.okxPassphrase.value = "";
+      if (window.OkxAccountWS) window.OkxAccountWS.disconnect();
       try {
         await fetch("/api/okx/credentials", {
           method: "DELETE",
@@ -797,7 +846,10 @@
         });
       } catch (_) {}
       toast("Ключи очищены");
-      refreshAccount();
+      if (els.accountMode) els.accountMode.textContent = "нужны ключи";
+      if (els.accountHint) {
+        els.accountHint.textContent = "Вставьте OKX ключи ниже и нажмите «Сохранить ключи».";
+      }
     });
   }
 
