@@ -1,0 +1,6 @@
+.owner-sub
+.okx-owner-creds.json
+node_modules/
+.next/
+out/
+*.log
