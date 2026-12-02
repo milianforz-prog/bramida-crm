@@ -137,10 +137,26 @@ function cooldownOk(key, ms) {
   return true;
 }
 
+function publicNtfyCopy(kind) {
+  // Never send instrument, side, size, leverage, or PnL to the public ntfy relay.
+  if (kind === "position_open" || kind === "position_closed") {
+    return { title: "Position alert", detail: "Open Whale Monitor for details." };
+  }
+  if (kind === "position_pnl_up" || kind === "position_pnl_down") {
+    return { title: "PnL alert", detail: "Open Whale Monitor for details." };
+  }
+  if (kind === "whale_buy" || kind === "whale_sell") {
+    return { title: "Whale alert", detail: "Open Whale Monitor for details." };
+  }
+  return { title: "Whale Monitor", detail: "Open the app for details." };
+}
+
 async function emitAlert(kind, title, detail, instId) {
+  // In-app feed keeps full context; ntfy gets a generic notice only.
   pushEvent({ kind, title, detail, instId });
   const tag = kind.includes("sell") ? "red_circle" : kind.includes("buy") ? "green_circle" : "bell";
-  await ntfy(title, detail, tag);
+  const pub = publicNtfyCopy(kind);
+  await ntfy(pub.title, pub.detail, tag);
 }
 
 function money(n) {
@@ -222,18 +238,18 @@ async function pollPositions() {
     if (!prev && cooldownOk(`pos-open:${p.instId}`, 60000)) {
       await emitAlert(
         "position_open",
-        `Position opened ${p.instId}`,
+        `Позиция открыта ${p.instId}`,
         `${String(p.posSide || "pos")} · ${p.lever || "?"}x`,
         p.instId
       );
     }
 
-    // Rough “important PnL” nudge: ±3% of notional (no size/avg in push body).
+    // Rough “important PnL” nudge: ±3% of notional. Detail stays in-app only.
     const notional = Math.abs(pos) * (avg || 0);
     if (notional > 0 && Math.abs(upl) / notional >= 0.03 && cooldownOk(`pnl:${p.instId}:${upl >= 0 ? "up" : "dn"}`, 120000)) {
       await emitAlert(
         upl >= 0 ? "position_pnl_up" : "position_pnl_down",
-        `PnL move ${p.instId}`,
+        `PnL ${p.instId}`,
         upl >= 0 ? "unrealized profit threshold" : "unrealized loss threshold",
         p.instId
       );

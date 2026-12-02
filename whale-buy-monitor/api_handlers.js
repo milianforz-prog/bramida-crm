@@ -11,6 +11,7 @@ import {
   sendTestPush,
 } from "./watch_engine.js";
 import { hasOkxCreds, getAccountBundle, getPositions, getPendingOrders, okxEnvFlags } from "./okx_api.js";
+import { isAppOwner } from "./owner_gate.js";
 
 let watchStarted = false;
 export function ensureWatchStarted() {
@@ -40,6 +41,22 @@ async function requireViewer(request) {
     };
   }
   return { ok: true, identity };
+}
+
+async function requireOwner(request) {
+  const gate = await requireViewer(request);
+  if (!gate.ok) return gate;
+  if (!isAppOwner(gate.identity)) {
+    return {
+      ok: false,
+      response: json(403, {
+        code: "403",
+        msg: "forbidden",
+        reason: "owner_only",
+      }),
+    };
+  }
+  return gate;
 }
 
 function proxyPublicTrades(instId, limit) {
@@ -129,7 +146,7 @@ export async function handleWatchSettingsGet(request) {
 
 export async function handleWatchSettingsPost(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   let body = {};
   try {
@@ -149,7 +166,7 @@ export async function handleWatchEvents(request) {
 
 export async function handleWatchTestPush(request) {
   ensureWatchStarted();
-  const gate = await requireViewer(request);
+  const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
   const result = await sendTestPush();
   return json(200, { code: "0", data: result });
