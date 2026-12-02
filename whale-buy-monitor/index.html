@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Whale Buy Monitor — OKX</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg"></div>
+  <div class="app">
+    <header class="top">
+      <div>
+        <p class="eyebrow">OKX · spot tape</p>
+        <h1>Whale Buy Monitor</h1>
+      </div>
+      <div class="status" id="connStatus" data-state="offline">
+        <span class="dot"></span>
+        <span id="connLabel">offline</span>
+      </div>
+    </header>
+
+    <section class="controls">
+      <label>
+        Пара
+        <input id="symbol" type="text" value="MMT-USDT" spellcheck="false" />
+      </label>
+      <label>
+        Кит от, USDT
+        <input id="whaleUsd" type="number" min="20" step="20" value="200" />
+      </label>
+      <label>
+        Кластер, сек
+        <input id="clusterSec" type="number" min="5" step="5" value="60" />
+      </label>
+      <label>
+        Кластер от, USDT
+        <input id="clusterUsd" type="number" min="50" step="50" value="800" />
+      </label>
+      <label class="check">
+        <input id="soundOn" type="checkbox" checked />
+        Звук
+      </label>
+      <button id="startBtn" type="button">Старт</button>
+      <button id="stopBtn" type="button" class="ghost" disabled>Стоп</button>
+    </section>
+
+    <section class="metrics">
+      <article>
+        <p class="m-label">Цена</p>
+        <p class="m-value" id="lastPrice">—</p>
+      </article>
+      <article>
+        <p class="m-label">Whale buy 5м</p>
+        <p class="m-value buy" id="buy5m">$0</p>
+      </article>
+      <article>
+        <p class="m-label">Whale sell 5м</p>
+        <p class="m-value sell" id="sell5m">$0</p>
+      </article>
+      <article>
+        <p class="m-label">Net flow 5м</p>
+        <p class="m-value" id="net5m">$0</p>
+      </article>
+      <article class="wide">
+        <p class="m-label">Кластер покупок сейчас</p>
+        <p class="m-value" id="clusterNow">$0</p>
+        <div class="bar"><i id="clusterBar"></i></div>
+      </article>
+    </section>
+
+    <section class="alert-banner" id="alertBanner" hidden>
+      <strong id="alertTitle">Киты скупают</strong>
+      <span id="alertDetail"></span>
+    </section>
+
+    <section class="panels">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Сигналы скупки</h2>
+          <span id="alertCount">0</span>
+        </div>
+        <ul id="alertsList" class="feed"></ul>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Крупные сделки</h2>
+          <span id="tradeCount">0</span>
+        </div>
+        <ul id="tradesList" class="feed"></ul>
+      </div>
+    </section>
+
+    <footer>
+      Публичный OKX WebSocket · без ключей · это детектор ленты, не совет к сделке.
+      Кит = taker-сделка ≥ порога. Кластер = сумма whale buy за окно ≥ порога.
+    </footer>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>
