@@ -651,14 +651,41 @@
   }
 
   async function fetchAccountViaApi() {
+    const creds = loadOkxCreds();
+    // Prefer POST body — Cursor gate may strip custom x-okx-* headers.
     const res = await fetch("/api/okx/account", {
+      method: creds ? "POST" : "GET",
       cache: "no-store",
       credentials: "include",
-      headers: { Accept: "application/json", ...okxAuthHeaders() },
+      headers: {
+        Accept: "application/json",
+        ...(creds ? { "Content-Type": "application/json" } : {}),
+        ...okxAuthHeaders(),
+      },
+      body: creds ? JSON.stringify(creds) : undefined,
     });
     const ct = String(res.headers.get("content-type") || "");
     if (!ct.includes("application/json")) return null;
     return res.json().catch(() => null);
+  }
+
+  async function saveCredsToServer(creds) {
+    const res = await fetch("/api/okx/credentials", {
+      method: "POST",
+      cache: "no-store",
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(creds),
+    });
+    const ct = String(res.headers.get("content-type") || "");
+    if (!ct.includes("application/json")) {
+      return { ok: false, reason: "html_gate", status: res.status };
+    }
+    const json = await res.json().catch(() => null);
+    return { ok: res.ok && json && json.code === "0", json, status: res.status };
   }
 
   async function refreshAccount() {
@@ -731,7 +758,7 @@
   }
 
   if (els.saveOkxCredBtn) {
-    els.saveOkxCredBtn.addEventListener("click", () => {
+    els.saveOkxCredBtn.addEventListener("click", async () => {
       const apiKey = String(els.okxApiKey?.value || "").trim();
       const secretKey = String(els.okxSecretKey?.value || "").trim();
       const passphrase = String(els.okxPassphrase?.value || "").trim();
@@ -739,19 +766,36 @@
         toast("Заполните все три поля OKX");
         return;
       }
-      saveOkxCreds({ apiKey, secretKey, passphrase });
-      toast("Ключи сохранены в сессии — гружу сделки");
+      const creds = { apiKey, secretKey, passphrase };
+      saveOkxCreds(creds);
+      toast("Сохраняю ключи…");
+      const saved = await saveCredsToServer(creds);
       window.__accountBootUsed = true;
-      refreshAccount();
+      if (saved.ok && saved.json?.account) {
+        renderAccount(saved.json.account);
+        toast("Сделки загружены");
+        return;
+      }
+      if (saved.reason === "html_gate") {
+        toast("API закрыт гейтом — обновляю через POST account");
+      }
+      await refreshAccount();
     });
   }
 
   if (els.clearOkxCredBtn) {
-    els.clearOkxCredBtn.addEventListener("click", () => {
+    els.clearOkxCredBtn.addEventListener("click", async () => {
       saveOkxCreds(null);
       if (els.okxApiKey) els.okxApiKey.value = "";
       if (els.okxSecretKey) els.okxSecretKey.value = "";
       if (els.okxPassphrase) els.okxPassphrase.value = "";
+      try {
+        await fetch("/api/okx/credentials", {
+          method: "DELETE",
+          credentials: "include",
+          headers: { Accept: "application/json" },
+        });
+      } catch (_) {}
       toast("Ключи очищены");
       refreshAccount();
     });

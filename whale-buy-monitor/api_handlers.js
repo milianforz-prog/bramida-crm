@@ -13,6 +13,12 @@ import {
 import { hasOkxCreds, getAccountBundle, getPositions, getPendingOrders, okxEnvFlags } from "./okx_api.js";
 import { isAppOwner } from "./owner_gate.js";
 import { overridesFromRequest, withSecretOverridesAsync } from "./secrets.js";
+import {
+  setOwnerCreds,
+  clearOwnerCreds,
+  getOwnerCreds,
+  getPrimaryCreds,
+} from "./cred_store.js";
 
 let watchStarted = false;
 export function ensureWatchStarted() {
@@ -60,6 +66,62 @@ async function requireOwner(request) {
   return gate;
 }
 
+function sameOriginOrPrivate(request) {
+  const headers = request.headers;
+  const get = (n) =>
+    typeof headers.get === "function"
+      ? String(headers.get(n) || "")
+      : String(headers[n] || headers[n.toLowerCase()] || "");
+  const origin = get("origin");
+  const referer = get("referer");
+  if (!origin && !referer) return true;
+  try {
+    const appHost = new URL(request.url).host;
+    if (origin) return new URL(origin).host === appHost;
+    return new URL(referer).host === appHost;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function readJsonBody(request, maxBytes = 32_000) {
+  const raw = await request.text();
+  if (raw.length > maxBytes) {
+    throw new Error("body_too_large");
+  }
+  if (!raw) return {};
+  return JSON.parse(raw);
+}
+
+function normalizeCreds(obj) {
+  if (!obj || typeof obj !== "object") return null;
+  const apiKey = String(obj.apiKey || obj.okxApiKey || "").trim();
+  const secretKey = String(obj.secretKey || obj.okxSecretKey || "").trim();
+  const passphrase = String(obj.passphrase || obj.okxPassphrase || "").trim();
+  if (!apiKey || !secretKey || !passphrase) return null;
+  return { apiKey, secretKey, passphrase };
+}
+
+function resolveOverrides(request, bodyCreds, identity) {
+  const fromHeader = overridesFromRequest(request);
+  if (fromHeader?.apiKey && fromHeader?.secretKey && fromHeader?.passphrase) {
+    return fromHeader;
+  }
+  if (bodyCreds) return bodyCreds;
+  const stored =
+    getOwnerCreds(identity?.sub) ||
+    (identity?.simulated ? getPrimaryCreds() : null) ||
+    getPrimaryCreds();
+  if (stored) {
+    return {
+      apiKey: stored.apiKey,
+      secretKey: stored.secretKey,
+      passphrase: stored.passphrase,
+    };
+  }
+  return null;
+}
+
 function proxyPublicTrades(instId, limit) {
   return new Promise((resolve, reject) => {
     const q = `/api/v5/market/trades?instId=${encodeURIComponent(instId)}&limit=${encodeURIComponent(limit)}`;
@@ -69,7 +131,7 @@ function proxyPublicTrades(instId, limit) {
         path: q,
         method: "GET",
         headers: {
-          "User-Agent": "WhaleBuyMonitor/1.6",
+          "User-Agent": "WhaleBuyMonitor/1.13",
           Accept: "application/json",
         },
       },
@@ -88,30 +150,11 @@ function proxyPublicTrades(instId, limit) {
   });
 }
 
-function sameOriginOrPrivate(request) {
-  // Soft CSRF: if Origin/Referer present, require same host as the app.
-  const headers = request.headers;
-  const get = (n) =>
-    typeof headers.get === "function"
-      ? String(headers.get(n) || "")
-      : String(headers[n] || headers[n.toLowerCase()] || "");
-  const origin = get("origin");
-  const referer = get("referer");
-  if (!origin && !referer) return true;
-  try {
-    const appHost = new URL(request.url).host;
-    if (origin) return new URL(origin).host === appHost;
-    return new URL(referer).host === appHost;
-  } catch (_) {
-    return false;
-  }
-}
-
 export async function handleOkxStatus(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  const overrides = overridesFromRequest(request);
+  const overrides = resolveOverrides(request, null, gate.identity);
   return withSecretOverridesAsync(overrides, async () =>
     json(200, {
       code: "0",
@@ -127,15 +170,67 @@ export async function handleOkxAccount(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  const overrides = overridesFromRequest(request);
+  let bodyCreds = null;
+  if ((request.method || "GET").toUpperCase() === "POST") {
+    try {
+      bodyCreds = normalizeCreds(await readJsonBody(request));
+      if (bodyCreds && gate.identity?.sub) {
+        setOwnerCreds(gate.identity.sub, bodyCreds);
+      }
+    } catch (e) {
+      if (String(e.message) === "body_too_large") {
+        return json(413, { code: "1", msg: "body_too_large" });
+      }
+      return json(400, { code: "1", msg: "bad_json" });
+    }
+  }
+  const overrides = resolveOverrides(request, bodyCreds, gate.identity);
   return withSecretOverridesAsync(overrides, async () => json(200, await getAccountBundle()));
+}
+
+export async function handleOkxCredentials(request) {
+  ensureWatchStarted();
+  const gate = await requireOwner(request);
+  if (!gate.ok) return gate.response;
+  if (!sameOriginOrPrivate(request)) {
+    return json(403, { code: "403", msg: "forbidden", reason: "bad_origin" });
+  }
+  const method = (request.method || "GET").toUpperCase();
+  if (method === "DELETE") {
+    clearOwnerCreds(gate.identity.sub);
+    return json(200, { code: "0", cleared: true });
+  }
+  if (method !== "POST") {
+    const stored = getOwnerCreds(gate.identity.sub) || getPrimaryCreds();
+    return json(200, {
+      code: "0",
+      saved: Boolean(stored),
+      env: okxEnvFlags(),
+    });
+  }
+  let body = {};
+  try {
+    body = await readJsonBody(request);
+  } catch (e) {
+    if (String(e.message) === "body_too_large") {
+      return json(413, { code: "1", msg: "body_too_large" });
+    }
+    return json(400, { code: "1", msg: "bad_json" });
+  }
+  const creds = normalizeCreds(body);
+  if (!creds) {
+    return json(400, { code: "1", msg: "need apiKey, secretKey, passphrase" });
+  }
+  setOwnerCreds(gate.identity.sub, creds);
+  const bundle = await withSecretOverridesAsync(creds, async () => getAccountBundle());
+  return json(200, { code: "0", saved: true, account: bundle });
 }
 
 export async function handleOkxPositions(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  const overrides = overridesFromRequest(request);
+  const overrides = resolveOverrides(request, null, gate.identity);
   return withSecretOverridesAsync(overrides, async () => json(200, await getPositions()));
 }
 
@@ -143,7 +238,7 @@ export async function handleOkxOrders(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  const overrides = overridesFromRequest(request);
+  const overrides = resolveOverrides(request, null, gate.identity);
   return withSecretOverridesAsync(overrides, async () => json(200, await getPendingOrders()));
 }
 
@@ -178,7 +273,7 @@ export async function handleWatchSettingsPost(request) {
   }
   let body = {};
   try {
-    body = await request.json();
+    body = await readJsonBody(request);
   } catch (_) {
     body = {};
   }
@@ -210,7 +305,10 @@ export async function dispatchApi(request) {
   const p = u.pathname;
 
   if (p === "/api/okx/status" && method === "GET") return handleOkxStatus(request);
-  if (p === "/api/okx/account" && method === "GET") return handleOkxAccount(request);
+  if (p === "/api/okx/account" && (method === "GET" || method === "POST")) {
+    return handleOkxAccount(request);
+  }
+  if (p === "/api/okx/credentials") return handleOkxCredentials(request);
   if (p === "/api/okx/positions" && method === "GET") return handleOkxPositions(request);
   if (p === "/api/okx/orders" && method === "GET") return handleOkxOrders(request);
   if (p === "/api/okx/trades" && method === "GET") return handleOkxTrades(request);

@@ -12,7 +12,8 @@ import { getIdentity } from "./cursor/identity.js";
 import { isAppOwner } from "./owner_gate.js";
 import { getAccountBundle } from "./okx_api.js";
 import { dispatchApi, ensureWatchStarted } from "./api_handlers.js";
-import { okxEnvFlags } from "./secrets.js";
+import { okxEnvFlags, withSecretOverridesAsync } from "./secrets.js";
+import { getOwnerCreds, getPrimaryCreds } from "./cred_store.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dirname, "public");
@@ -77,7 +78,17 @@ async function toWebRequest(req) {
     return new Request(url, { method, headers });
   }
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  const MAX = 64_000;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX) {
+      const err = new Error("body_too_large");
+      err.code = "body_too_large";
+      throw err;
+    }
+    chunks.push(chunk);
+  }
   const body = Buffer.concat(chunks);
   return new Request(url, {
     method,
@@ -115,6 +126,17 @@ async function loadBootAccount(req) {
         fills: [],
       };
     }
+    const stored = getOwnerCreds(identity.sub) || getPrimaryCreds();
+    if (stored) {
+      return await withSecretOverridesAsync(
+        {
+          apiKey: stored.apiKey,
+          secretKey: stored.secretKey,
+          passphrase: stored.passphrase,
+        },
+        () => getAccountBundle()
+      );
+    }
     return await getAccountBundle();
   } catch (e) {
     return {
@@ -142,8 +164,8 @@ async function renderIndex(req) {
     html = bootTag + html;
   }
   // Cache-bust client script
-  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.12");
-  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.12");
+  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.13");
+  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.13");
   return html;
 }
 
@@ -160,7 +182,18 @@ async function handle(req, res) {
 
   try {
     if (urlPath.startsWith("/api/")) {
-      const webReq = await toWebRequest(req);
+      let webReq;
+      try {
+        webReq = await toWebRequest(req);
+      } catch (e) {
+        if (e && e.code === "body_too_large") {
+          send(res, 413, JSON.stringify({ code: "1", msg: "body_too_large" }), {
+            "Content-Type": "application/json",
+          });
+          return;
+        }
+        throw e;
+      }
       const webRes = await dispatchApi(webReq);
       const buf = Buffer.from(await webRes.arrayBuffer());
       const headers = {};

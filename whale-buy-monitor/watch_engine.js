@@ -4,7 +4,8 @@
  */
 import https from "node:https";
 import { hasOkxCreds, getPositions } from "./okx_api.js";
-import { getNtfyTopic } from "./secrets.js";
+import { getNtfyTopic, withSecretOverridesAsync } from "./secrets.js";
+import { getPrimaryCreds } from "./cred_store.js";
 
 const DEFAULT_SYMBOLS = ["PIEVERSE-USDT-SWAP", "MMT-USDT", "BTC-USDT"];
 
@@ -219,8 +220,18 @@ async function pollTrades(instId) {
 }
 
 async function pollPositions() {
-  if (!hasOkxCreds()) return;
-  const json = await getPositions();
+  const stored = getPrimaryCreds();
+  const run = async () => {
+    if (!hasOkxCreds()) return null;
+    return getPositions();
+  };
+  const json = stored
+    ? await withSecretOverridesAsync(
+        { apiKey: stored.apiKey, secretKey: stored.secretKey, passphrase: stored.passphrase },
+        run
+      )
+    : await run();
+  if (!json) return;
   if (!json || String(json.code) !== "0" || !Array.isArray(json.data)) return;
   for (const p of json.data) {
     const pos = Number(p.pos);
