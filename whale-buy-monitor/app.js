@@ -27,6 +27,9 @@
     tradesList: document.getElementById("tradesList"),
     alertCount: document.getElementById("alertCount"),
     tradeCount: document.getElementById("tradeCount"),
+    accountMode: document.getElementById("accountMode"),
+    positionsList: document.getElementById("positionsList"),
+    ordersList: document.getElementById("ordersList"),
   };
 
   /** @type {WebSocket | null} */
@@ -323,7 +326,65 @@
     }
   }
 
+  async function refreshAccount() {
+    try {
+      const [st, pos, ord] = await Promise.all([
+        fetch("/api/okx/status").then((r) => r.json()).catch(() => null),
+        fetch("/api/okx/positions").then((r) => r.json()).catch(() => null),
+        fetch("/api/okx/orders").then((r) => r.json()).catch(() => null),
+      ]);
+      if (els.accountMode) {
+        els.accountMode.textContent = st?.mode || (pos?.sample ? "sample" : "live");
+      }
+      if (els.positionsList && pos) {
+        els.positionsList.innerHTML = "";
+        const rows = (pos.data || []).filter((p) => Number(p.pos) !== 0);
+        if (!rows.length) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span class="meta">${pos.sample ? "sample · " : ""}нет открытых SWAP позиций</span><span></span><span></span>`;
+          els.positionsList.appendChild(li);
+        } else {
+          for (const p of rows.slice(0, 20)) {
+            const li = document.createElement("li");
+            const side = String(p.posSide || "").toLowerCase();
+            const upl = Number(p.upl || 0);
+            li.innerHTML = `
+              <span class="${side === "long" || side === "net" ? "side-buy" : "side-sell"}">${(side || "pos").toUpperCase()}</span>
+              <span class="meta">${p.instId} · ${p.pos} @ ${p.avgPx} · ${p.lever || "?"}x</span>
+              <span class="usd ${upl >= 0 ? "side-buy" : "side-sell"}">${upl >= 0 ? "+" : ""}${upl.toFixed(2)}</span>
+            `;
+            els.positionsList.appendChild(li);
+          }
+        }
+      }
+      if (els.ordersList && ord) {
+        els.ordersList.innerHTML = "";
+        const rows = ord.data || [];
+        if (!rows.length) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span class="meta">${ord.sample ? "sample · " : ""}нет pending ордеров</span><span></span><span></span>`;
+          els.ordersList.appendChild(li);
+        } else {
+          for (const o of rows.slice(0, 20)) {
+            const li = document.createElement("li");
+            const side = String(o.side || "").toLowerCase();
+            li.innerHTML = `
+              <span class="${side === "buy" ? "side-buy" : "side-sell"}">${(side || o.ordType || "ORD").toUpperCase()}</span>
+              <span class="meta">${o.instId} · ${o.px || o.ordPx || "—"} · ${o.sz || ""}</span>
+              <span class="usd">${o.state || ""}</span>
+            `;
+            els.ordersList.appendChild(li);
+          }
+        }
+      }
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
   els.startBtn.addEventListener("click", start);
   els.stopBtn.addEventListener("click", () => stop(true));
   window.addEventListener("beforeunload", () => stop(false));
+  refreshAccount();
+  setInterval(refreshAccount, 30_000);
 })();

@@ -1,0 +1,13 @@
+{
+  "name": "whale-buy-monitor",
+  "version": "1.1.0",
+  "private": true,
+  "description": "OKX whale tape + read-only account monitor",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

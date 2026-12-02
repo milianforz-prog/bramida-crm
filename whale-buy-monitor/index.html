@@ -77,6 +77,15 @@
       <span id="alertDetail"></span>
     </section>
 
+    <section class="panel account-panel">
+      <div class="panel-head">
+        <h2>OKX аккаунт (read-only)</h2>
+        <span id="accountMode">sample</span>
+      </div>
+      <ul id="positionsList" class="feed"></ul>
+      <ul id="ordersList" class="feed"></ul>
+    </section>
+
     <section class="panels">
       <div class="panel">
         <div class="panel-head">
@@ -95,7 +104,7 @@
     </section>
 
     <footer>
-      Публичный OKX WebSocket · без ключей · это детектор ленты, не совет к сделке.
+      Публичный OKX WebSocket + read-only API позиций · без автоторговли · не совет к сделке.
       Кит = taker-сделка ≥ порога. Кластер = сумма whale buy за окно ≥ порога.
     </footer>
   </div>

@@ -69,12 +69,13 @@ class Handler(SimpleHTTPRequestHandler):
 def main() -> None:
     import os
 
-    # 0.0.0.0 — чтобы открыть с телефона в той же Wi‑Fi сети
-    host = os.environ.get("HOST", "0.0.0.0")
+    # Default localhost. For same-Wi‑Fi phone access: HOST=0.0.0.0
+    host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8765"))
     httpd = ThreadingHTTPServer((host, port), Handler)
     print(f"Whale Buy Monitor → http://{host}:{port}")
-    print("С телефона (та же Wi‑Fi): http://<IP-вашего-ПК>:%s" % port)
+    if host == "0.0.0.0":
+        print("LAN phone access: http://<PC-IP>:%s" % port)
     httpd.serve_forever()
 
 

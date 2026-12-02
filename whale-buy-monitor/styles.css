@@ -216,6 +216,14 @@ button.ghost {
   50% { transform: translateY(-2px); }
 }
 
+.account-panel {
+  margin-bottom: 0.75rem;
+  min-height: 0;
+}
+.account-panel .feed {
+  max-height: 220px;
+}
+
 .panels {
   display: grid;
   grid-template-columns: 1fr 1fr;
