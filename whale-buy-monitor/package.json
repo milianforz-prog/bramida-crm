@@ -1,21 +1,15 @@
 {
   "name": "whale-buy-monitor",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "description": "OKX whale tape + read-only account monitor",
   "scripts": {
-    "dev": "node server.mjs",
-    "build": "next build",
-    "start": "NODE_ENV=production node server.mjs",
-    "start:next": "next start -H 0.0.0.0"
+    "start": "node server.js",
+    "dev": "node server.js",
+    "build": "node -e \"console.log('whale-buy-monitor: no build step')\""
   },
   "engines": {
     "node": ">=18"
-  },
-  "dependencies": {
-    "next": "^15.5.29",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
   }
 }

@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import nodeProcess from "node:process";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STORE = path.join(__dirname, ".owner-sub");
@@ -26,9 +27,12 @@ function writeStoredOwner(sub) {
   }
 }
 
-// Prefer explicit env; else a previously persisted owner. Never auto-claim from
-// whichever viewer hits an owner route first on a shared/team deployment.
-let ownerSub = (process.env.APP_OWNER_SUB || "").trim() || readStoredOwner();
+function hasPlatformAppId() {
+  return Boolean(String(nodeProcess.env.CURSOR_APP_ID || "").trim());
+}
+
+// Prefer explicit env; else a previously persisted owner.
+let ownerSub = (nodeProcess.env.APP_OWNER_SUB || "").trim() || readStoredOwner();
 
 export function getOwnerSub() {
   return ownerSub;
@@ -46,13 +50,15 @@ function claimOwner(sub) {
  */
 export function isAppOwner(identity) {
   if (!identity || !identity.verified) return false;
-  // Local simulated viewer is always the owner for development.
+
+  // Simulated viewer is ONLY for local Node (no CURSOR_APP_ID).
+  // On a published host the platform sets CURSOR_APP_ID — never treat sim as owner.
   if (identity.simulated) {
+    if (hasPlatformAppId()) return false;
     if (!ownerSub && identity.sub) claimOwner(identity.sub);
     return true;
   }
 
-  // Prefer APP_OWNER_SUB. Auto-claim only for private apps, and only once.
   if (identity.kind === "person") {
     if (!ownerSub) {
       if (identity.appVisibility === "private") {

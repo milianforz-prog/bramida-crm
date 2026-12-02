@@ -1,11 +1,16 @@
 /**
- * Runtime secret reads. Always use dynamic key access so Next cannot
- * inline empty values at build time, and trim whitespace from dashboard pastes.
+ * Runtime secret reads via node:process so bundlers cannot empty them.
  */
+import nodeProcess from "node:process";
+
+function runtimeEnv() {
+  return nodeProcess.env || {};
+}
+
 function read(name) {
   try {
-    const env = process.env;
-    const raw = env[name] ?? env[String(name)] ?? "";
+    const env = runtimeEnv();
+    const raw = env[name] ?? "";
     return typeof raw === "string" ? raw.trim() : "";
   } catch (_) {
     return "";
@@ -41,7 +46,7 @@ export function hasOkxCreds() {
 }
 
 export function okxEnvFlags() {
-  const names = Object.keys(process.env || {})
+  const names = Object.keys(runtimeEnv())
     .filter((k) => /^(OKX_|NTFY_|CURSOR_APP)/i.test(k))
     .sort();
   return {
@@ -52,7 +57,6 @@ export function okxEnvFlags() {
     simulated: isOkxSimulated(),
     host: getOkxApiHost(),
     hasCursorAppId: Boolean(read("CURSOR_APP_ID")),
-    // Names only — never values — so we can see if the host injects anything.
     envNames: names,
   };
 }
