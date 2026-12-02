@@ -4,6 +4,7 @@
   const REST_TRADES_DIRECT = "https://www.okx.com/api/v5/market/trades";
   const LS_SYMBOLS = "wbm_symbols_v1";
   const LS_NTFY = "wbm_ntfy_topic_v1";
+  const SS_OKX = "wbm_okx_creds_v1";
 
   const els = {
     symbolInput: document.getElementById("symbolInput"),
@@ -46,7 +47,54 @@
     ntfyTopic: document.getElementById("ntfyTopic"),
     saveWatchBtn: document.getElementById("saveWatchBtn"),
     testPushBtn: document.getElementById("testPushBtn"),
+    okxApiKey: document.getElementById("okxApiKey"),
+    okxSecretKey: document.getElementById("okxSecretKey"),
+    okxPassphrase: document.getElementById("okxPassphrase"),
+    saveOkxCredBtn: document.getElementById("saveOkxCredBtn"),
+    clearOkxCredBtn: document.getElementById("clearOkxCredBtn"),
   };
+
+  function loadOkxCreds() {
+    try {
+      const raw = sessionStorage.getItem(SS_OKX);
+      if (!raw) return null;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== "object") return null;
+      const apiKey = String(o.apiKey || "").trim();
+      const secretKey = String(o.secretKey || "").trim();
+      const passphrase = String(o.passphrase || "").trim();
+      if (!apiKey || !secretKey || !passphrase) return null;
+      return { apiKey, secretKey, passphrase };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveOkxCreds(creds) {
+    if (!creds) {
+      sessionStorage.removeItem(SS_OKX);
+      return;
+    }
+    sessionStorage.setItem(SS_OKX, JSON.stringify(creds));
+  }
+
+  function okxAuthHeaders() {
+    const c = loadOkxCreds();
+    if (!c) return {};
+    return {
+      "x-okx-api-key": c.apiKey,
+      "x-okx-secret-key": c.secretKey,
+      "x-okx-passphrase": c.passphrase,
+    };
+  }
+
+  function fillOkxCredInputs() {
+    const c = loadOkxCreds();
+    if (!c) return;
+    if (els.okxApiKey) els.okxApiKey.value = c.apiKey;
+    if (els.okxSecretKey) els.okxSecretKey.value = c.secretKey;
+    if (els.okxPassphrase) els.okxPassphrase.value = c.passphrase;
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -500,11 +548,11 @@
       const env = acc.env || {};
       const secretBits = `key:${env.hasApiKey ? "✓" : "✗"} sec:${env.hasSecretKey ? "✓" : "✗"} pass:${env.hasPassphrase ? "✓" : "✗"}`;
       if (!live) {
-        const names = Array.isArray(env.envNames) && env.envNames.length
-          ? ` env:[${env.envNames.join(",")}]`
-          : " env:[]";
-        const appId = env.hasCursorAppId ? " appId:✓" : " appId:✗";
-        els.accountHint.textContent = `Сервер не видит OKX secrets (${secretBits}).${appId}${names}. Откройте Secrets приложения и нажмите Add/Widen, затем hard refresh.`;
+        const src = env.source || "none";
+        els.accountHint.textContent =
+          src === "session"
+            ? `Ключи из сессии отправлены, но OKX не ответил live. Проверьте права Read / passphrase.`
+            : `Вставьте OKX API Key / Secret / Passphrase ниже и нажмите «Сохранить ключи» — хост Cursor secrets не прокидывает (${secretBits}).`;
       } else if (acc.msg) {
         els.accountHint.textContent = `OKX: ${acc.msg}`;
       } else {
@@ -606,7 +654,7 @@
     const res = await fetch("/api/okx/account", {
       cache: "no-store",
       credentials: "include",
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", ...okxAuthHeaders() },
     });
     const ct = String(res.headers.get("content-type") || "");
     if (!ct.includes("application/json")) return null;
@@ -682,6 +730,33 @@
     });
   }
 
+  if (els.saveOkxCredBtn) {
+    els.saveOkxCredBtn.addEventListener("click", () => {
+      const apiKey = String(els.okxApiKey?.value || "").trim();
+      const secretKey = String(els.okxSecretKey?.value || "").trim();
+      const passphrase = String(els.okxPassphrase?.value || "").trim();
+      if (!apiKey || !secretKey || !passphrase) {
+        toast("Заполните все три поля OKX");
+        return;
+      }
+      saveOkxCreds({ apiKey, secretKey, passphrase });
+      toast("Ключи сохранены в сессии — гружу сделки");
+      window.__accountBootUsed = true;
+      refreshAccount();
+    });
+  }
+
+  if (els.clearOkxCredBtn) {
+    els.clearOkxCredBtn.addEventListener("click", () => {
+      saveOkxCreds(null);
+      if (els.okxApiKey) els.okxApiKey.value = "";
+      if (els.okxSecretKey) els.okxSecretKey.value = "";
+      if (els.okxPassphrase) els.okxPassphrase.value = "";
+      toast("Ключи очищены");
+      refreshAccount();
+    });
+  }
+
   els.saveWatchBtn.addEventListener("click", async () => {
     localStorage.setItem(LS_NTFY, String(els.ntfyTopic.value || "").trim());
     await syncServerSettings();
@@ -720,6 +795,7 @@
   // init
   const savedTopic = localStorage.getItem(LS_NTFY) || "";
   if (savedTopic) els.ntfyTopic.value = savedTopic;
+  fillOkxCredInputs();
   renderWatchlist();
   refreshAccount();
   setInterval(refreshAccount, 30_000);

@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=1.11" />
+  <link rel="stylesheet" href="/styles.css?v=1.12" />
 </head>
 <body>
   <div class="bg"></div>
@@ -129,6 +129,25 @@
         </div>
       </div>
       <p class="hint" id="accountHint" style="margin:0.55rem 0.85rem">Загрузка…</p>
+      <div class="controls" id="okxCredBox" style="padding:0.35rem 0.85rem 0.85rem;gap:0.55rem">
+        <label class="grow">
+          OKX API Key
+          <input id="okxApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="ключ Read" />
+        </label>
+        <label class="grow">
+          Secret Key
+          <input id="okxSecretKey" type="password" autocomplete="off" spellcheck="false" placeholder="secret" />
+        </label>
+        <label class="grow">
+          Passphrase
+          <input id="okxPassphrase" type="password" autocomplete="off" spellcheck="false" placeholder="passphrase" />
+        </label>
+        <button id="saveOkxCredBtn" type="button">Сохранить ключи</button>
+        <button id="clearOkxCredBtn" type="button" class="ghost">Очистить</button>
+      </div>
+      <p class="hint" style="margin:0 0.85rem 0.75rem">
+        Ключи только в этой сессии телефона (не в чат). Права Read на OKX, без IP whitelist.
+      </p>
       <div class="panel-head tight" style="padding-left:0.85rem;padding-right:0.85rem">
         <h2>Позиции</h2>
       </div>
@@ -171,6 +190,6 @@
   </div>
   <div class="toast" id="toast" hidden></div>
 
-  <script src="/app.js?v=1.11"></script>
+  <script src="/app.js?v=1.12"></script>
 </body>
 </html>

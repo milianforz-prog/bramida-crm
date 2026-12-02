@@ -12,6 +12,7 @@ import {
 } from "./watch_engine.js";
 import { hasOkxCreds, getAccountBundle, getPositions, getPendingOrders, okxEnvFlags } from "./okx_api.js";
 import { isAppOwner } from "./owner_gate.js";
+import { overridesFromRequest, withSecretOverridesAsync } from "./secrets.js";
 
 let watchStarted = false;
 export function ensureWatchStarted() {
@@ -87,39 +88,63 @@ function proxyPublicTrades(instId, limit) {
   });
 }
 
+function sameOriginOrPrivate(request) {
+  // Soft CSRF: if Origin/Referer present, require same host as the app.
+  const headers = request.headers;
+  const get = (n) =>
+    typeof headers.get === "function"
+      ? String(headers.get(n) || "")
+      : String(headers[n] || headers[n.toLowerCase()] || "");
+  const origin = get("origin");
+  const referer = get("referer");
+  if (!origin && !referer) return true;
+  try {
+    const appHost = new URL(request.url).host;
+    if (origin) return new URL(origin).host === appHost;
+    return new URL(referer).host === appHost;
+  } catch (_) {
+    return false;
+  }
+}
+
 export async function handleOkxStatus(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  return json(200, {
-    code: "0",
-    connected: hasOkxCreds(),
-    mode: hasOkxCreds() ? "live" : "sample",
-    watch: getWatchSettings(),
-    env: okxEnvFlags(),
-  });
+  const overrides = overridesFromRequest(request);
+  return withSecretOverridesAsync(overrides, async () =>
+    json(200, {
+      code: "0",
+      connected: hasOkxCreds(),
+      mode: hasOkxCreds() ? "live" : "sample",
+      watch: getWatchSettings(),
+      env: okxEnvFlags(),
+    })
+  );
 }
 
 export async function handleOkxAccount(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  const bundle = await getAccountBundle();
-  return json(200, bundle);
+  const overrides = overridesFromRequest(request);
+  return withSecretOverridesAsync(overrides, async () => json(200, await getAccountBundle()));
 }
 
 export async function handleOkxPositions(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  return json(200, await getPositions());
+  const overrides = overridesFromRequest(request);
+  return withSecretOverridesAsync(overrides, async () => json(200, await getPositions()));
 }
 
 export async function handleOkxOrders(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
-  return json(200, await getPendingOrders());
+  const overrides = overridesFromRequest(request);
+  return withSecretOverridesAsync(overrides, async () => json(200, await getPendingOrders()));
 }
 
 export async function handleOkxTrades(request) {
@@ -148,6 +173,9 @@ export async function handleWatchSettingsPost(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
+  if (!sameOriginOrPrivate(request)) {
+    return json(403, { code: "403", msg: "forbidden", reason: "bad_origin" });
+  }
   let body = {};
   try {
     body = await request.json();
@@ -168,6 +196,9 @@ export async function handleWatchTestPush(request) {
   ensureWatchStarted();
   const gate = await requireOwner(request);
   if (!gate.ok) return gate.response;
+  if (!sameOriginOrPrivate(request)) {
+    return json(403, { code: "403", msg: "forbidden", reason: "bad_origin" });
+  }
   const result = await sendTestPush();
   return json(200, { code: "0", data: result });
 }

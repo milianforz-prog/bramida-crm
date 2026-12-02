@@ -142,8 +142,8 @@ async function renderIndex(req) {
     html = bootTag + html;
   }
   // Cache-bust client script
-  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.11");
-  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.11");
+  html = html.replace(/\/app\.js\?v=[^"]+/g, "/app.js?v=1.12");
+  html = html.replace(/\/styles\.css\?v=[^"]+/g, "/styles.css?v=1.12");
   return html;
 }
 
