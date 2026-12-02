@@ -1,13 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Plain JS modules at repo root (okx_api, watch_engine, etc.)
-  experimental: {
-    // keep default
-  },
-  async rewrites() {
-    // Serve the existing vanilla UI at /
-    return [{ source: "/", destination: "/home.html" }];
-  },
+  // Keep `/` as a real App Router page (public/index.html is the HTML source).
 };
 
 export default nextConfig;
